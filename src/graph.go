@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -18,13 +17,19 @@ type Graph struct {
 	Edges []GraphEdge `json:"edges"`
 }
 
-// GraphNode is a page in the graph
+// NodeAppearance is shared by the vault graph and local references.
+type NodeAppearance struct {
+	Color  string   `json:"color,omitempty"`
+	Tags   []string `json:"tags,omitempty"`
+	Symbol string   `json:"symbol,omitempty"`
+}
+
 type GraphNode struct {
-	ID    string   `json:"id"`
-	Title string   `json:"title"`
-	Path  string   `json:"path"`
-	Stub  bool     `json:"stub"`
-	Tags  []string `json:"tags,omitempty"`
+	NodeAppearance
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Path  string `json:"path"`
+	Stub  bool   `json:"stub"`
 }
 
 // GraphEdge represents a link from one page to another
@@ -35,13 +40,14 @@ type GraphEdge struct {
 
 // PageGraph is the per-page graph data injected into each page
 type PageGraph struct {
-	Links           []GraphRef `json:"links"`
-	Backlinks       []GraphRef `json:"backlinks"`
-	CurrentHref     string     `json:"currentHref"`
-	Tags            []string   `json:"tags"`
-	TableOfContents []TOCEntry `json:"tableOfContents"`
-	Date            string     `json:"date"`
-	ReadingTime     string     `json:"readingTime"`
+	Local       []GraphRef `json:"local"`
+	Links       []GraphRef `json:"-"`
+	Backlinks   []GraphRef `json:"-"`
+	CurrentHref string     `json:"currentHref"`
+	NodeAppearance
+	TableOfContents []TOCEntry `json:"-"`
+	Date            string     `json:"-"`
+	ReadingTime     string     `json:"-"`
 }
 
 // TOCEntry is a heading entry in the table of contents
@@ -53,6 +59,10 @@ type TOCEntry struct {
 
 // GraphRef is a reference to another page
 type GraphRef struct {
+	Incoming bool   `json:"incoming,omitempty"`
+	ID       string `json:"id"`
+	Inferred bool   `json:"inferred,omitempty"`
+	NodeAppearance
 	Title string `json:"title"`
 	Href  string `json:"href"`
 	Stub  bool   `json:"stub"`
@@ -286,11 +296,12 @@ func buildNavTree(vaultDir string) []*NavNode {
 }
 
 // buildGraph walks the vault and builds the complete link graph.
-func buildGraph(vaultDir string) (*Graph, map[string][]string, map[string]string, error) {
+func buildGraph(vaultDir string, styles map[string]TagStyle) (*Graph, map[string][]string, map[string]string, error) {
 	g := &Graph{Nodes: []GraphNode{}, Edges: []GraphEdge{}}
 	allPages := make(map[string]bool)
 	pageTitles := make(map[string]string)
-	pageTags := make(map[string][]string)
+	var pending []GraphEdge
+	appearance := make(map[string]NodeAppearance)
 
 	err := filepath.Walk(vaultDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil || !strings.HasSuffix(path, ".md") || isIgnored(path) {
@@ -301,7 +312,11 @@ func buildGraph(vaultDir string) (*Graph, map[string][]string, map[string]string
 		allPages[pageID] = true
 		if data, err := os.ReadFile(path); err == nil {
 			pageTitles[pageID] = extractTitle(data)
-			pageTags[pageID] = extractTags(data)
+			appearance[pageID] = nodeAppearance(data, styles)
+			_, targets, _ := extractWikiLinks(stripMermaidBlocks(data), rel)
+			for _, target := range targets {
+				pending = append(pending, GraphEdge{Source: pageID, Target: target})
+			}
 		}
 		return nil
 	})
@@ -309,56 +324,17 @@ func buildGraph(vaultDir string) (*Graph, map[string][]string, map[string]string
 		return nil, nil, nil, err
 	}
 
-	err = filepath.Walk(vaultDir, func(path string, info os.FileInfo, err error) error {
-		if err != nil || !strings.HasSuffix(path, ".md") || isIgnored(path) {
-			return nil
+	// Resolve links after collecting all IDs, without a stat per edge.
+	for _, edge := range pending {
+		if allPages[edge.Target] {
+			g.Edges = append(g.Edges, edge)
 		}
-		rel, _ := filepath.Rel(vaultDir, path)
-		srcID := strings.TrimSuffix(rel, ".md")
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil
-		}
-		_, targets, _ := extractWikiLinks(stripMermaidBlocks(data), rel)
-		for _, tgt := range targets {
-			// Skip wiki links to non-markdown files (e.g. [[diagram.drawio]])
-			// The target is a path without extension — check if .md version exists in vault
-			mdPath := filepath.Join(vaultDir, tgt+".md")
-			if _, err := os.Stat(mdPath); os.IsNotExist(err) {
-				continue
-			}
-			g.Edges = append(g.Edges, GraphEdge{Source: srcID, Target: tgt})
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, nil, nil, err
 	}
-
-	// Auto-create edges: index.md → sibling files in the same folder.
-	// e.g.  projects/index.md  →  projects/project-a.md, projects/project-b.md
-	for pageID := range allPages {
-		if !strings.HasSuffix(pageID, "/index") {
-			continue
+	for id := range allPages {
+		index := filepath.Join(filepath.Dir(id), "index")
+		if index != id && filepath.Dir(id) != "." && allPages[index] {
+			g.Edges = append(g.Edges, GraphEdge{Source: index, Target: id})
 		}
-		dir := filepath.Dir(pageID)
-		// Walk once to collect siblings; skip the index itself.
-		filepath.Walk(vaultDir, func(path string, info os.FileInfo, err error) error {
-			if err != nil || !strings.HasSuffix(path, ".md") || isIgnored(path) {
-				return nil
-			}
-			rel, _ := filepath.Rel(vaultDir, path)
-			siblingID := strings.TrimSuffix(rel, ".md")
-			if siblingID == pageID {
-				return nil // skip self
-			}
-			siblingDir := filepath.Dir(siblingID)
-			if siblingDir != dir {
-				return nil // not a sibling
-			}
-			g.Edges = append(g.Edges, GraphEdge{Source: pageID, Target: siblingID})
-			return nil
-		})
 	}
 
 	added := make(map[string]bool)
@@ -375,7 +351,7 @@ func buildGraph(vaultDir string) (*Graph, map[string][]string, map[string]string
 			}
 		}
 		g.Nodes = append(g.Nodes, GraphNode{
-			ID: id, Title: title, Path: id + linkExt, Stub: false, Tags: pageTags[id],
+			ID: id, Title: title, Path: id + linkExt, Stub: false, NodeAppearance: appearance[id],
 		})
 		added[id] = true
 	}
@@ -400,29 +376,59 @@ func buildGraph(vaultDir string) (*Graph, map[string][]string, map[string]string
 	for _, e := range g.Edges {
 		backlinks[e.Target] = append(backlinks[e.Target], e.Source)
 	}
-	bJSON, _ := json.Marshal(backlinks)
-	os.WriteFile(filepath.Join(vaultDir, "..", "output", "backlinks.json"), bJSON, 0644)
 	return g, backlinks, pageTitles, nil
 }
 
-// dedupeEdges collapses parallel edges so each pair of nodes is connected by a single
-// edge in the rendered graph, regardless of direction or how many links exist between
-// them (A→B, B→A, and repeated A→B all become one). Backlinks are computed from the
-// full edge set in buildGraph, so they are unaffected by this.
-func dedupeEdges(edges []GraphEdge) []GraphEdge {
-	seen := make(map[string]struct{}, len(edges))
+// dagEdges keeps original directions. DFS back edges point to an active
+// ancestor and would close a cycle. Sorting makes the projection reproducible.
+func dagEdges(edges []GraphEdge) []GraphEdge {
 	out := make([]GraphEdge, 0, len(edges))
+	seen := map[GraphEdge]bool{}
+	next := map[string][]string{}
+	incoming := map[string]bool{}
+	var roots []string
 	for _, e := range edges {
-		a, b := e.Source, e.Target
-		if a > b {
-			a, b = b, a // unordered key so direction doesn't matter
-		}
-		key := a + "\x00" + b
-		if _, ok := seen[key]; ok {
+		if e.Source == e.Target || seen[e] {
 			continue
 		}
-		seen[key] = struct{}{}
-		out = append(out, e)
+		seen[e] = true
+		if _, ok := next[e.Source]; !ok {
+			roots = append(roots, e.Source)
+		}
+		next[e.Source] = append(next[e.Source], e.Target)
+		incoming[e.Target] = true
+	}
+	sort.Strings(roots)
+	for _, id := range roots {
+		sort.Strings(next[id])
+	}
+	const (
+		active   = 1
+		finished = 2
+	)
+	state := map[string]int{}
+	var visit func(string)
+	visit = func(id string) {
+		if state[id] != 0 {
+			return
+		}
+		state[id] = active
+		for _, target := range next[id] {
+			if state[target] == active {
+				continue
+			}
+			out = append(out, GraphEdge{Source: id, Target: target})
+			visit(target)
+		}
+		state[id] = finished
+	}
+	for _, id := range roots {
+		if !incoming[id] {
+			visit(id)
+		}
+	}
+	for _, id := range roots {
+		visit(id)
 	}
 	return out
 }

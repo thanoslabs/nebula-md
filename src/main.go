@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -50,30 +51,24 @@ func isIgnored(path string) bool {
 	return false
 }
 
-// GraphMode controls the graph renderer style.
-type GraphMode string
-
-const (
-	GraphMode2D     GraphMode = "2d"
-	GraphModeNebula GraphMode = "nebula"
-)
-
 // SiteConfig holds site-level configuration from .env or environment variables.
 type SiteConfig struct {
-	SiteName             string    // displayed in header
-	SiteTheme            string    // "dark" or "light"
-	IgnoredDirs          []string  // directory names to skip during vault walk
-	GraphNodeSizeByEdges bool      // size graph nodes by edge count
-	ShowLinks            bool      // show links/backlinks sidebar section
-	FeatureAutoFolderMOC bool      // auto-add sibling links to folder index pages
-	GraphMode            GraphMode // "2d" (default) or "nebula" (3D galaxy)
-	CleanURLs            bool      // emit extensionless internal links (requires host that serves /foo as foo.html, e.g. GitHub Pages)
+	MaxNodes, RelatedPages int
+	Contours, AutoLabels   bool
+	TagStyles              map[string]TagStyle
+	SiteName               string   // displayed in header
+	SiteTheme              string   // "dark" or "light"
+	IgnoredDirs            []string // directory names to skip during vault walk
+	GraphNodeSizeByEdges   bool     // size graph nodes by edge count
+	ShowLinks              bool     // show links/backlinks sidebar section
+	FeatureAutoFolderMOC   bool     // auto-add sibling links to folder index pages
+	CleanURLs              bool     // emit extensionless internal links (requires host that serves /foo as foo.html, e.g. GitHub Pages)
 }
 
 // readConfig reads site configuration from .env and environment variables.
 // Environment variables (NEBULA_SITE_NAME, NEBULA_SITE_THEME) override .env file values.
 func readConfig() SiteConfig {
-	cfg := SiteConfig{SiteName: "Nebula", SiteTheme: "dark", GraphNodeSizeByEdges: true, GraphMode: GraphMode2D, CleanURLs: true}
+	cfg := SiteConfig{MaxNodes: 12, RelatedPages: 8, Contours: true, AutoLabels: true, SiteName: "Nebula", SiteTheme: "dark", GraphNodeSizeByEdges: true, CleanURLs: true}
 	for _, envPath := range []string{".env", "../.env", "../../.env"} {
 		if _, err := os.Stat(envPath); err == nil {
 			if data, err := os.ReadFile(envPath); err == nil {
@@ -93,6 +88,7 @@ func readConfig() SiteConfig {
 							val = val[1 : len(val)-1]
 						}
 					}
+					cfg.graphOption(key, val)
 					if key == "NEBULA_SITE_NAME" {
 						cfg.SiteName = val
 					} else if key == "NEBULA_SITE_THEME" && (val == "light" || val == "dark") {
@@ -103,8 +99,6 @@ func readConfig() SiteConfig {
 						cfg.ShowLinks = val == "true" || val == "1" || val == "yes"
 					} else if key == "NEBULA_FEATURE_AUTO_FOLDER_MOC" {
 						cfg.FeatureAutoFolderMOC = val == "true" || val == "1" || val == "yes"
-					} else if key == "NEBULA_GRAPH_MODE" && (val == "2d" || val == "nebula") {
-						cfg.GraphMode = GraphMode(val)
 					} else if key == "NEBULA_CLEAN_URLS" {
 						cfg.CleanURLs = !(val == "false" || val == "0" || val == "no")
 					}
@@ -138,16 +132,34 @@ func readConfig() SiteConfig {
 	if v := os.Getenv("NEBULA_FEATURE_AUTO_FOLDER_MOC"); v != "" {
 		cfg.FeatureAutoFolderMOC = v == "true" || v == "1" || v == "yes"
 	}
-	if v := os.Getenv("NEBULA_GRAPH_MODE"); v == "nebula" {
-		cfg.GraphMode = GraphModeNebula
-	} else if v == "2d" {
-		cfg.GraphMode = GraphMode2D
-	}
 	if v := os.Getenv("NEBULA_CLEAN_URLS"); v != "" {
 		cfg.CleanURLs = !(v == "false" || v == "0" || v == "no")
 	}
-	// Leave GraphMode unchanged if env var is not set (preserve .env value)
+	for _, key := range []string{"NEBULA_LOCAL_GRAPH_MAX_NODES", "NEBULA_RELATED_PAGES", "NEBULA_GRAPH_CONTOURS", "NEBULA_GRAPH_LABELS_AUTO_HIDE"} {
+		if v := os.Getenv(key); v != "" {
+			cfg.graphOption(key, v)
+		}
+	}
 	return cfg
+}
+
+func (cfg *SiteConfig) graphOption(key, value string) {
+	n, err := strconv.Atoi(value)
+	enabled := value != "false" && value != "0" && value != "no"
+	switch key {
+	case "NEBULA_LOCAL_GRAPH_MAX_NODES":
+		if err == nil && n >= 1 {
+			cfg.MaxNodes = n
+		}
+	case "NEBULA_RELATED_PAGES":
+		if err == nil && n >= 0 {
+			cfg.RelatedPages = n
+		}
+	case "NEBULA_GRAPH_CONTOURS":
+		cfg.Contours = enabled
+	case "NEBULA_GRAPH_LABELS_AUTO_HIDE":
+		cfg.AutoLabels = enabled
+	}
 }
 func main() {
 	if err := run(); err != nil {
@@ -180,17 +192,19 @@ func run() error {
 	}
 
 	// Build full vault graph (computes all pages, edges, writes backlinks.json)
-	graph, _, pageTitles, err := buildGraph(SourceDir)
+	styles, err := readStyles(SourceDir)
+	if err != nil {
+		return fmt.Errorf("reading tag-styles.json: %w", err)
+	}
+	siteCfg.TagStyles = styles
+	graph, backlinksMap, pageTitles, err := buildGraph(SourceDir, styles)
 	if err != nil {
 		return fmt.Errorf("building graph: %w", err)
 	}
 
-	graphJSON, err := json.MarshalIndent(graph, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshaling graph: %w", err)
-	}
-	if err := os.WriteFile(filepath.Join(OutputDir, "graph.json"), graphJSON, 0644); err != nil {
-		return fmt.Errorf("writing graph.json: %w", err)
+	backlinksJSON, _ := json.Marshal(backlinksMap)
+	if err := os.WriteFile(filepath.Join(OutputDir, "backlinks.json"), backlinksJSON, 0644); err != nil {
+		return err
 	}
 	fmt.Printf("Graph: %d nodes, %d edges\n", len(graph.Nodes), len(graph.Edges))
 
@@ -202,12 +216,12 @@ func run() error {
 		}
 	}
 
-	// Load backlinks map for per-page backlink lookup
-	backlinksMap := loadBacklinks()
-
 	// Build navigation tree for left sidebar
 	navTree := buildNavTree(SourceDir)
 	navTreeJSON, _ := json.Marshal(navTree)
+	if err := writeAssets(siteCfg, navTreeJSON); err != nil {
+		return err
+	}
 
 	// Build folder siblings map if feature flag is enabled
 	var folderSiblings map[string][]string
@@ -219,22 +233,26 @@ func run() error {
 				graph.Edges = append(graph.Edges, GraphEdge{Source: indexID, Target: sib})
 			}
 		}
-		// Re-write graph.json with sibling edges included
-		graphJSON, _ = json.MarshalIndent(graph, "", "  ")
-		os.WriteFile(filepath.Join(OutputDir, "graph.json"), graphJSON, 0644)
+
 	}
 
-	// Collapse parallel/bidirectional edges so each node pair shows one connection in
-	// the rendered graph. Done after backlinks are computed (in buildGraph) and after
-	// sibling edges are added, so neither is affected.
+	// Preserve all source links in articles and backlinks before projecting the graph.
 	beforeDedupe := len(graph.Edges)
-	graph.Edges = dedupeEdges(graph.Edges)
-	graphJSON, _ = json.MarshalIndent(graph, "", "  ")
+	graph.Edges = dagEdges(graph.Edges)
+	graphJSON, err := json.Marshal(graph)
+	if err != nil {
+		return err
+	}
+	related := newRelatedIndex(graph)
 	if err := os.WriteFile(filepath.Join(OutputDir, "graph.json"), graphJSON, 0644); err != nil {
 		return fmt.Errorf("writing graph.json: %w", err)
 	}
-	fmt.Printf("Graph edges: %d (deduped from %d)\n", len(graph.Edges), beforeDedupe)
+	fmt.Printf("DAG edges: %d (from %d source links)\n", len(graph.Edges), beforeDedupe)
 
+	appearance := make(map[string]NodeAppearance)
+	for _, n := range graph.Nodes {
+		appearance[n.ID] = n.NodeAppearance
+	}
 	parser := NewMarkdownParser()
 
 	// Walk the vault and generate HTML for each markdown file
@@ -248,9 +266,9 @@ func run() error {
 
 		relPath, _ := filepath.Rel(SourceDir, path)
 
-		// Read raw content for tag extraction before ProcessFile strips frontmatter
+		// Read raw content for date extraction before ProcessFile strips frontmatter
 		rawContent, _ := os.ReadFile(path)
-		tags := extractTags(rawContent)
+
 		date := extractDate(rawContent)
 
 		title, htmlBody, linkTargets, linkHrefs, err := parser.ProcessFile(path, relPath)
@@ -268,7 +286,8 @@ func run() error {
 		}
 
 		// Build per-page graph data
-		pageGraph := buildPageGraph(pageID, linkTargets, linkHrefs, backlinksMap, existingPages, pageTitles, folderSiblings, tags)
+		pageGraph := buildPageGraph(pageID, linkTargets, linkHrefs, backlinksMap, existingPages, pageTitles, folderSiblings, appearance)
+		pageGraph.Local = related.local(pageID, pageGraph, siteCfg)
 		pageGraph.CurrentHref = pageID + linkExt
 		pageGraph.TableOfContents = extractTOC(htmlBody)
 		pageGraph.Date = date
@@ -276,7 +295,7 @@ func run() error {
 
 		// Write HTML page
 		outputFile := filepath.Join(OutputDir, pageID+".html")
-		html := generateHTMLTemplate(title, string(htmlBody), relPath, pageGraph, string(navTreeJSON), siteCfg)
+		html := generateHTMLTemplate(title, string(htmlBody), relPath, pageGraph, siteCfg)
 		if werr := os.WriteFile(outputFile, []byte(html), 0644); werr != nil {
 			return werr
 		}
@@ -306,13 +325,13 @@ func run() error {
 
 	// Build and write search index
 	searchIndex := buildSearchIndex(SourceDir)
-	searchJSON, _ := json.MarshalIndent(searchIndex, "", "  ")
+	searchJSON, _ := json.Marshal(searchIndex)
 	if err := os.WriteFile(filepath.Join(OutputDir, "search.json"), searchJSON, 0644); err != nil {
 		return fmt.Errorf("writing search.json: %w", err)
 	}
 	fmt.Printf("Search index: %d pages\n", len(searchIndex))
 
-	writeGraphViewer(graphDir, graphJSON, siteCfg.SiteTheme, siteCfg.SiteName, siteCfg.GraphNodeSizeByEdges, siteCfg.GraphMode)
+	writeGraphViewer(graphDir, graphJSON, siteCfg)
 
 	mapPins := buildMapPins(SourceDir)
 	if len(mapPins) > 0 {
@@ -363,8 +382,8 @@ func buildFolderSiblings(nodes []GraphNode) map[string][]string {
 // buildPageGraph builds the per-page graph data for a given page:
 // - Links: pages this page wiki-links to (plus sibling folder pages for folder indexes)
 // - Backlinks: pages that link to this page
-func buildPageGraph(pageID string, linkTargets []string, linkHrefs []string, backlinksMap map[string][]string, existingPages map[string]bool, pageTitles map[string]string, folderSiblings map[string][]string, tags []string) *PageGraph {
-	pg := &PageGraph{Links: []GraphRef{}, Backlinks: []GraphRef{}, Tags: tags}
+func buildPageGraph(pageID string, linkTargets []string, linkHrefs []string, backlinksMap map[string][]string, existingPages map[string]bool, pageTitles map[string]string, folderSiblings map[string][]string, appearance map[string]NodeAppearance) *PageGraph {
+	pg := &PageGraph{Links: []GraphRef{}, Backlinks: []GraphRef{}, NodeAppearance: appearance[pageID]}
 
 	// Build Links — use linkHrefs (computed relative hrefs) not bare target paths
 	for i, target := range linkTargets {
@@ -382,7 +401,7 @@ func buildPageGraph(pageID string, linkTargets []string, linkHrefs []string, bac
 				title = parts[len(parts)-2]
 			}
 		}
-		pg.Links = append(pg.Links, GraphRef{
+		pg.Links = append(pg.Links, GraphRef{ID: target, NodeAppearance: appearance[target],
 			Title: title,
 			Href:  href,
 			Stub:  !existingPages[target],
@@ -396,7 +415,7 @@ func buildPageGraph(pageID string, linkTargets []string, linkHrefs []string, bac
 			if t, ok := pageTitles[sib]; ok && t != "" {
 				title = t
 			}
-			pg.Links = append(pg.Links, GraphRef{
+			pg.Links = append(pg.Links, GraphRef{ID: sib, NodeAppearance: appearance[sib],
 				Title: title,
 				Href:  computeRelHref(pageID, sib),
 				Stub:  false,
@@ -417,7 +436,7 @@ func buildPageGraph(pageID string, linkTargets []string, linkHrefs []string, bac
 				title = parts[len(parts)-2]
 			}
 		}
-		pg.Backlinks = append(pg.Backlinks, GraphRef{
+		pg.Backlinks = append(pg.Backlinks, GraphRef{ID: source, NodeAppearance: appearance[source],
 			Title: title,
 			Href:  computeRelHref(pageID, source),
 			Stub:  !existingPages[source],
@@ -425,17 +444,4 @@ func buildPageGraph(pageID string, linkTargets []string, linkHrefs []string, bac
 	}
 
 	return pg
-}
-
-// loadBacklinks reads the backlinks map from backlinks.json
-func loadBacklinks() map[string][]string {
-	var m map[string][]string
-	data, err := os.ReadFile(filepath.Join(OutputDir, "backlinks.json"))
-	if err != nil {
-		return make(map[string][]string)
-	}
-	if err := json.Unmarshal(data, &m); err != nil {
-		return make(map[string][]string)
-	}
-	return m
 }
