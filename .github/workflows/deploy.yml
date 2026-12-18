@@ -36,7 +36,7 @@ on:
         default: ""
         type: string
       graph_mode:
-        description: "Graph viewer: 2d (default) or nebula (3D galaxy)"
+        description: "Deprecated. The graph always uses 2D."
         required: false
         default: "2d"
         type: string
@@ -76,7 +76,7 @@ on:
         default: ""
         type: string
       graph_mode:
-        description: "Graph viewer: 2d (default) or nebula (3D galaxy)"
+        description: "Deprecated. The graph always uses 2D."
         required: false
         default: "2d"
         type: string

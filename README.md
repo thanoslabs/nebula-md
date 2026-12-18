@@ -36,3 +36,53 @@ Pull requests and pushes to `main` run Go module verification, formatting, vet, 
 Releases follow the `thanoslabs/template-repo` convention: merging to `main` creates a bare SemVer `X.Y.Z` tag and GitHub release. The merged PR's `major` or `minor` label sets the bump (major wins); otherwise it increments the patch version. The **Release** workflow also supports manual dispatch with an explicit version.
 
 The reusable `.github/workflows/deploy.yml` can be pinned at a release, for example `thanoslabs/nebula-md/.github/workflows/deploy.yml@1.2.3`. A release version freezes both the generator source and reusable workflow for callers; update the version deliberately to adopt changes.
+
+## Tags, graph layouts and search
+
+Add tags and an optional Unicode symbol to a note's front matter.
+
+```yaml
+---
+title: Split keyboards
+tags: [keyboards, hardware]
+colour: "#007a86"
+symbol: "★"
+---
+```
+
+The first tag supplies an automatic colour and symbol in both graphs. To give specific tags consistent defaults, add an optional `tag-styles.json` at the root of your vault.
+
+```json
+{
+  "keyboards": {"colour": "#4575db", "symbol": "⌨"},
+  "hardware": {"colour": "#b94768", "symbol": "⚙"}
+}
+```
+
+Tag names ignore case. A note can override either field independently, as shown above. Use `colour` or `color` with a quoted three- or six-digit hex value. Use a short symbol (up to eight Unicode code points) or `symbol: none` for a plain dot. Note overrides apply to the graph node only. Tag badges and the legend keep the tag colour.
+
+The 2D graph combines vault links with tag clustering. The first tag pulls most strongly and secondary tags bring groups closer together. Contour lines trace areas of equal page density and update as you drag pages. Arrows point from each source page to its target. The graph and `graph.json` form a directed acyclic graph (DAG). The generator visits source pages in sorted order, starting with pages without incoming links. It skips duplicate links, self-links and links back to an ancestor in the current traversal. These omissions affect the diagram only. Article links and `backlinks.json` retain the original relationships.
+
+Hover between nodes to highlight a group. At the initial zoom the first tag defines the parent. Zoom to 1.5 times the fitted scale to reveal the second tag as a subgroup. For example, `tags: [food, reviews]` and `tags: [food, recipes]` share the Food outline and separate into Reviews and Recipes up close. The graph also recognises `tags: [food/reviews]` as a two-level path. Subgroups inherit the parent colour for their outline, label border and default node colour. Individual notes can still override their node colour. The label counts pages inside that outline. Groups need at least two pages and contours must be enabled. A page without a qualifying subgroup keeps the parent highlight. Hover transitions respect reduced-motion preferences. Hover over a page marker or an internal article link for a short preview. Previews load on demand over HTTP or HTTPS and Escape dismisses them.
+
+The 3D viewer has been removed, including for embeds and builds that still set `NEBULA_GRAPH_MODE=nebula`.
+
+The sidebar graph pins the current page in the centre and groups its links and backlinks by first tag. The generator selects neighbours at build time, filling sparse diagrams up to eight neighbours. The sidebar never downloads the full vault graph. Solid lines indicate actual links, dashed lines indicate suggestions. Drag a neighbour to reshape the contours or click it to open that page.
+
+In the full graph, hover over a page to highlight its closest matches without rearranging the graph. The number field limits the highlights to 1–100 pages (default 10). A direct link in either direction adds 4 points, each shared tag adds 2, and each common neighbour adds 1 up to 3. Stubs and zero-score pages are excluded from matches. Ties sort by page ID.
+
+Press Cmd+K or Ctrl+K to search. Plain text searches titles, tags and content. Use `tags:keyboards` for an exact tag or `title:keyboards` for part of a title. Combine filters and text with spaces, as in `tags:hardware title:"split keyboards" switches`. All conditions must match. Searches ignore case.
+
+
+## Performance settings
+
+Set these in `.env` or as environment variables. Environment variables take precedence.
+
+| Setting | Default | Behaviour |
+| --- | --- | --- |
+| `NEBULA_LOCAL_GRAPH_MAX_NODES` | `12` | Maximum sidebar nodes including the centre. Outgoing links and backlinks take priority over suggestions. The full graph and article link lists remain complete. |
+| `NEBULA_RELATED_PAGES` | `8` | Target neighbour count for sparse pages. Set to zero to disable suggestions. |
+| `NEBULA_GRAPH_CONTOURS` | `true` | Draw terrain on both graphs. |
+| `NEBULA_GRAPH_LABELS_AUTO_HIDE` | `true` | Hide distant labels when zoomed out in the full graph. Zoom in or hover to reveal them. |
+
+Deploy the entire output directory. Articles reference shared assets in `graph/`, including the navigation tree. Search loads `search.json` when opened. Use a clean output directory when upgrading to avoid publishing stale files from earlier builds.

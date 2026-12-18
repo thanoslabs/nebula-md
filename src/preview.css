@@ -1,0 +1,30 @@
+.note-preview {
+    position: fixed; z-index: 100000; pointer-events: none;
+    box-sizing: border-box; width: min(310px, calc(100vw - 16px));
+    max-height: 80vh; overflow: hidden; overflow-wrap: anywhere;
+    padding: 15px 17px; border-radius: 13px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); text-align: left;
+    box-shadow: 0 12px 36px rgba(0,0,0,.24); font: 13px/1.55 Inter, system-ui, sans-serif;
+}
+.note-preview strong { display: block; color: var(--heading); font-size: 15px; }
+.note-preview small { display: block; margin-top: 4px; color: var(--link); font-size: 11px; }
+.note-preview p { margin: 8px 0 0; }
+
+.note-preview, .cluster-tip, .cluster-outline {
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 150ms ease-out, visibility 0s linear 150ms;
+}
+.note-preview, .cluster-tip {
+    transform: translateY(4px);
+    transition: opacity 150ms ease-out, transform 160ms ease-out, visibility 0s linear 150ms;
+}
+.note-preview.shown, .cluster-tip.shown, .cluster-outline.shown {
+    visibility: visible;
+    opacity: 1;
+    transform: none;
+    transition-delay: 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+    .note-preview, .cluster-tip, .cluster-outline { transition: none; transform: none; }
+}

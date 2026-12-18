@@ -134,7 +134,7 @@ func injectGraphEmbeds(html []byte, prefix string) []byte {
 		return html
 	}
 	iframe := `<div class="graph-embed"><iframe src="` + prefix +
-		`graph/nebula.html?embed=1" loading="lazy" title="Knowledge graph" allowfullscreen></iframe></div>`
+		`graph/index.html?embed=1" loading="lazy" title="Knowledge graph" allowfullscreen></iframe></div>`
 	// Goldmark wraps the lone sentinel in its own paragraph; replace that whole block,
 	// then mop up any stray inline occurrences.
 	html = bytes.ReplaceAll(html, []byte("<p>"+graphEmbedSentinel+"</p>"), []byte(iframe))
@@ -142,9 +142,23 @@ func injectGraphEmbeds(html []byte, prefix string) []byte {
 	return html
 }
 
+var frontBlock = regexp.MustCompile(`(?s)^---\s*\n(.*?)\r?\n---\n?`)
+var symbolLine = regexp.MustCompile(`(?m)^symbol:[ \t]*([^\r\n]+)`)
+
+func extractSymbol(data []byte) string {
+	if block := frontBlock.FindSubmatch(data); block != nil {
+		if m := symbolLine.FindSubmatch(block[1]); m != nil {
+			value := strings.Trim(strings.TrimSpace(string(m[1])), "\"'")
+			if len([]rune(value)) <= 8 {
+				return value
+			}
+		}
+	}
+	return ""
+}
+
 func extractTags(data []byte) []string {
-	re := regexp.MustCompile(`(?s)^---\s*\n(.*?)\n---\n?`)
-	if matches := re.FindSubmatch(data); len(matches) > 0 {
+	if matches := frontBlock.FindSubmatch(data); len(matches) > 0 {
 		yamlContent := string(matches[1])
 		inlineRe := regexp.MustCompile(`(?m)^tags:\s*\[([^\]]*)\]`)
 		if m := inlineRe.FindSubmatch([]byte(yamlContent)); len(m) > 0 {
