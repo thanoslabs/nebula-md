@@ -497,26 +497,27 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
         const fit = Math.min(1.25, available/(x1-x0+240), h/(y1-y0+230));
         svg.call(zoom.transform,d3.zoomIdentity.translate(available/2,h/2).scale(fit).translate(-(x0+x1)/2,-(y0+y1)/2));
     }
-    fitGraph();
+    if (large) fitGraph();
     const pages = graph.nodes.filter(n => !n.stub);
-    if (!large) drawTerrain(terrain,pages,false,clusters);
-    let lastTerrain = performance.now();
-    sim.on("end", () => {
-        renderPositions();
+    const terrainSchedule = terrainUpdates(() => {
         fitGraph();
         drawTerrain(terrain,pages,false,clusters);
+    }, large ? 400 : 180);
+    if (!large) terrainSchedule.refresh();
+    sim.on("end", () => {
+        renderPositions();
+        terrainSchedule.refresh();
     });
     var link = zoomG.selectAll("line").data(graph.edges).enter().append("line").attr("class", "link").attr("marker-end","url(#note-arrow)");
     const neighborOf = Object.create(null);
     graph.nodes.forEach(n => neighborOf[n.id] = new Set(adj[n.id]));
     const limit = document.getElementById('limit');
     const focus = new URLSearchParams(location.search).get('focus');
-    var draggingNodeId = null;
     var node = zoomG.selectAll("g").data(graph.nodes).enter().append("g").attr("class", function(d) { return "node" + (d.stub ? " stub" : ""); })
         .call(d3.drag()
-            .on("start", function(e) { autoFit = false; if (!e.active) sim.alphaTarget(0.3).restart(); e.subject.fx = e.subject.x; e.subject.fy = e.subject.y; draggingNodeId = e.subject.id; })
+            .on("start", function(e) { autoFit = false; if (!e.active) sim.alphaTarget(0.3).restart(); e.subject.fx = e.subject.x; e.subject.fy = e.subject.y; terrainSchedule.start(); })
             .on("drag", function(e) { e.subject.fx = e.x; e.subject.fy = e.y; })
-            .on("end", function(e) { if (!e.active) sim.alphaTarget(0); e.subject.fx = null; e.subject.fy = null; draggingNodeId = null; }))
+            .on("end", function(e) { if (!e.active) sim.alphaTarget(0); e.subject.fx = null; e.subject.fy = null; terrainSchedule.end(e); }))
         .on("mouseenter", function(event, d) {
             var nid = d.id;
             const count = Math.max(1,Math.min(100,Math.floor(+limit.value || 10)));
@@ -537,7 +538,7 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
             });
         })
         .on("mouseleave", function(e, d) {
-            if (draggingNodeId !== null) return;
+            if (terrainSchedule.dragging) return;
             node.classed("hovered", false).classed("neighbor", false).classed("dimmed", false);
             link.classed("dimmed", false);
             link.classed("connected", false);
@@ -552,17 +553,12 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
     node.attr('data-preview', d => d.stub ? null : '../'+d.path);
     node.classed("focused", d => d.path === focus);
     node.append("text").attr("dy", d => radius(d) + 11).attr("text-anchor", "middle").text(d => d.title);
-    const terrainInterval = large ? 400 : 180;
     let frame = 0;
     sim.on("tick", function() {
         // Batch SVG writes while large layouts settle, but always track the pointer.
-        if (large && !draggingNodeId && ++frame %% (graph.nodes.length > 1000 ? 4 : 2)) return;
+        if (large && !terrainSchedule.dragging && ++frame %% (graph.nodes.length > 1000 ? 4 : 2)) return;
         renderPositions();
-        if (performance.now()-lastTerrain > terrainInterval) {
-            fitGraph();
-            drawTerrain(terrain,pages,false,clusters);
-            lastTerrain = performance.now();
-        }
+        terrainSchedule.tick();
     });
     function renderPositions() {
         link.each(function(d) { arrowLine(this,d.source,d.target,radius(d.target)); });

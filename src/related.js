@@ -37,3 +37,27 @@ function drawTerrain(layer, nodes, compact = false, clusters) {
         .attr('stroke-width',(_,i) => i%3 === 0 ? 1.1 : .75)
         .attr('vector-effect','non-scaling-stroke');
 }
+
+// D3's active count excludes the gesture currently starting or ending.
+// Keep the previous terrain until the last pointer releases its node.
+function terrainUpdates(redraw, interval) {
+    let dragging = false;
+    let last = -Infinity;
+    function refresh() {
+        if (dragging) return;
+        redraw();
+        last = performance.now();
+    }
+    return {
+        get dragging() { return dragging; },
+        start() { dragging = true; },
+        end(event) {
+            dragging = event.active > 0;
+            if (!dragging) refresh();
+        },
+        tick() {
+            if (!dragging && performance.now() - last >= interval) refresh();
+        },
+        refresh
+    };
+}

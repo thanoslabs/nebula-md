@@ -70,27 +70,31 @@ function drawLocalGraph(container, data) {
         .force('y',d3.forceY(n => n.ty || 0).strength(.28))
         .force('charge',d3.forceManyBody().strength(-150))
         .force('collision',d3.forceCollide(n => n.current ? 39 : 27));
+    const terrainSchedule = terrainUpdates(() => drawTerrain(terrain,nodes,true),180);
     node.filter(n => !n.current).call(d3.drag()
-        .on('start',() => sim.alphaTarget(.25).restart())
+        .on('start',e => {
+            terrainSchedule.start();
+            if (!e.active) sim.alphaTarget(.25).restart();
+        })
         .on('drag',(e,n) => {
             const bound = size/2-25;
             n.fx = Math.max(-bound,Math.min(bound,e.x));
             n.fy = Math.max(-bound,Math.min(bound,e.y));
         })
-        .on('end',(_,n) => { n.fx = n.fy = null; sim.alphaTarget(0); }));
-    let last = -Infinity;
+        .on('end',(e,n) => {
+            n.fx = n.fy = null;
+            if (!e.active) sim.alphaTarget(0);
+            terrainSchedule.end(e);
+        }));
     function render() {
         lines.each(function(n) {
             if (n.incoming) arrowLine(this,n,center,16);
             else arrowLine(this,center,n,10);
         });
         node.attr('transform',n => 'translate('+n.x+','+n.y+')');
-        if (contoursEnabled && performance.now()-last > 180) {
-            drawTerrain(terrain,nodes,true);
-            last = performance.now();
-        }
+        terrainSchedule.tick();
     }
-    sim.tick(65).on('tick',render).on('end',() => drawTerrain(terrain,nodes,true));
+    sim.tick(65).on('tick',render).on('end',terrainSchedule.refresh);
     fitLabels();
     sim.on('end.labels',fitLabels);
     render();
