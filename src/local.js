@@ -21,7 +21,7 @@ function drawLocalGraph(container, data) {
         .attr('viewBox',[-size/2,-size/2,size,size].join(' '));
     arrowMarker(svg);
     const viewport = svg.append('g');
-    graphZoom(svg,viewport,.5);
+    graphZoom(svg,viewport);
     const terrain = viewport.append('g').style('pointer-events','none');
     const lines = viewport.append('g').selectAll('line').data(others).join('line')
         .attr('stroke','var(--link)').attr('stroke-opacity',n => n.inferred ? .4 : .8)

@@ -403,7 +403,7 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
     <div id="focus-controls" class="panel">
         <label>Highlight related pages on hover <input id="limit" type="number" min="1" max="100" value="10"></label>
     </div>
-    <div id="graph"></div>
+    <div id="graph"><div id="layout-status" role="status" style="display:grid;height:100vh;place-items:center">Preparing graph…</div></div>
     <script src="d3.min.js"></script>
     <script>
     %s
@@ -420,149 +420,134 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
         row.append('span').style('background', tagColor(tag));
         row.append('b').style('font-weight', 500).text(tag);
     });
-    var w = document.getElementById("graph").clientWidth;
-    var h = document.getElementById("graph").clientHeight;
-    var svg = d3.select("#graph").append("svg").attr("width", w).attr("height", h);
-    arrowMarker(svg);
-    // Zoom/pan via scroll wheel and drag on SVG background
-    var viewport = svg.append("g");
-    const terrain = viewport.append("g").style("pointer-events","none");
-    const clusters = clusterHover(svg, viewport.append("g"));
-    var zoomG = viewport.append("g");
-    let settled = false;
-    const zoom = graphZoom(svg,viewport,.01,e => {
-        // A gesture during the initial layout takes control of the camera.
-        if (e.sourceEvent && !settled) finishLayout(false);
-        clusters.zoom(e.transform.k,!e.sourceEvent);
-        zoomG.classed("overview", autoLabels && e.transform.k < 0.65);
-    });
-    zoom.on('end.cluster', e => clusters.refresh(e.sourceEvent));
-    const adj = Object.create(null);
-    graph.nodes.forEach(n => adj[n.id] = []);
-    graph.edges.forEach(e => { adj[e.source].push(e.target); adj[e.target].push(e.source); });
-    const primary = n => clusterPath(n)[0];
-    const sim = d3.forceSimulation(graph.nodes)
-        .force("link", d3.forceLink(graph.edges).id(n => n.id)
-            .distance(e => primary(e.source) === primary(e.target) ? 74 : 160)
-            .strength(e => .32 / Math.min(adj[e.source.id].length,adj[e.target.id].length)))
-        .force("charge", d3.forceManyBody().strength(-390))
-        .force("center", d3.forceCenter(w/2,h/2))
-        .force("x", d3.forceX(w/2).strength(.045))
-        .force("y", d3.forceY(h/2).strength(.045))
-        .force("collision", d3.forceCollide().radius(n => Math.max(31, Math.min(62, n.title.length * 3.4 + 5)) + adj[n.id].length))
-        .force("cluster", groupTags);
-    // Pull each page toward the centroid of each shared tag, without
-    // adding synthetic edges or comparing every pair of pages.
-    const children = clusterGroups(graph.nodes,1);
-    const groups = new Map();
-    graph.nodes.forEach(n => {
-        n.parentTag = primary(n);
-        n.childTag = clusterPath(n)[1];
-        const tags = new Set((n.tags || []).map(t => t.toLowerCase()));
-        if (n.parentTag) tags.add(n.parentTag);
-        tags.forEach(tag => {
-            if (!groups.has(tag)) groups.set(tag, []);
-            groups.get(tag).push(n);
-        });
-    });
-    function groupTags(alpha) {
-        groups.forEach((pages,tag) => {
-            if (pages.length < 2) return;
-            const x = d3.mean(pages, n => n.x), y = d3.mean(pages, n => n.y);
-            pages.forEach(n => {
-                const pull = alpha * (n.parentTag === tag ? (children.has(n.childTag) ? .32 : .64) : .12 / n.tags.length);
-                n.vx += (x - n.x) * pull;
-                n.vy += (y - n.y) * pull;
+    async function displayGraph() {
+        var w = document.getElementById("graph").clientWidth;
+        var h = document.getElementById("graph").clientHeight;
+        const adj = Object.create(null);
+        graph.nodes.forEach(n => adj[n.id] = []);
+        graph.edges.forEach(e => { adj[e.source].push(e.target); adj[e.target].push(e.source); });
+        const primary = n => clusterPath(n)[0];
+        const sim = d3.forceSimulation(graph.nodes)
+            .force("link", d3.forceLink(graph.edges).id(n => n.id)
+                .distance(e => primary(e.source) === primary(e.target) ? 74 : 160)
+                .strength(e => .32 / Math.min(adj[e.source.id].length,adj[e.target.id].length)))
+            .force("charge", d3.forceManyBody().strength(-390))
+            .force("center", d3.forceCenter(w/2,h/2))
+            .force("x", d3.forceX(w/2).strength(.045))
+            .force("y", d3.forceY(h/2).strength(.045))
+            .force("collision", d3.forceCollide().radius(n => Math.max(31, Math.min(62, n.title.length * 3.4 + 5)) + adj[n.id].length))
+            .force("cluster", groupTags);
+        // Pull each page toward the centroid of each shared tag, without
+        // adding synthetic edges or comparing every pair of pages.
+        const children = clusterGroups(graph.nodes,1);
+        const groups = new Map();
+        graph.nodes.forEach(n => {
+            n.parentTag = primary(n);
+            n.childTag = clusterPath(n)[1];
+            const tags = new Set((n.tags || []).map(t => t.toLowerCase()));
+            if (n.parentTag) tags.add(n.parentTag);
+            tags.forEach(tag => {
+                if (!groups.has(tag)) groups.set(tag, []);
+                groups.get(tag).push(n);
             });
         });
-        // Group children within their own parent, even if other parents reuse a tag.
-        children.forEach(pages => {
-            const x = d3.mean(pages,n => n.x), y = d3.mean(pages,n => n.y);
-            for (const n of pages) {
-                n.vx += (x-n.x)*alpha*.85;
-                n.vy += (y-n.y)*alpha*.85;
-            }
-        });
-    }
-    // Limit synchronous work on large graphs. Finish settling on animation frames.
-    const large = graph.nodes.length > 200;
-    if (large) sim.alphaDecay(.075);
-    sim.tick(large ? (graph.nodes.length > 1000 ? 6 : 18) : 100);
-    function fitGraph() {
-        if (!graph.nodes.length) return;
-        const [x0,x1] = d3.extent(graph.nodes,n => n.x);
-        const [y0,y1] = d3.extent(graph.nodes,n => n.y);
-        const available = w - (w > 850 && !legend.node().hidden ? 190 : 0);
-        const fit = Math.min(1.25, available/(x1-x0+240), h/(y1-y0+230));
-        svg.call(zoom.transform,d3.zoomIdentity.translate(available/2,h/2).scale(fit).translate(-(x0+x1)/2,-(y0+y1)/2));
-    }
-    fitGraph();
-    const pages = graph.nodes.filter(n => !n.stub);
-    if (!large) drawTerrain(terrain,pages,false,clusters);
-    let lastTerrain = performance.now();
-    function finishLayout(fit) {
-        settled = true;
-        sim.stop();
-        renderPositions();
-        if (fit) fitGraph();
-        drawTerrain(terrain,pages,false,clusters);
-    }
-    sim.on("end", () => finishLayout(true));
-    var link = zoomG.selectAll("line").data(graph.edges).enter().append("line").attr("class", "link").attr("marker-end","url(#note-arrow)");
-    const neighborOf = Object.create(null);
-    graph.nodes.forEach(n => neighborOf[n.id] = new Set(adj[n.id]));
-    const limit = document.getElementById('limit');
-    const focus = new URLSearchParams(location.search).get('focus');
-    var node = zoomG.selectAll("g").data(graph.nodes).enter().append("g").attr("class", function(d) { return "node" + (d.stub ? " stub" : ""); })
-        .on("mouseenter", function(event, d) {
-            var nid = d.id;
-            const count = Math.max(1,Math.min(100,Math.floor(+limit.value || 10)));
-            const connected = new Set(rankRelated(d,pages,neighborOf,count).map(n => n.id));
-            connected.add(nid);
-            node.classed("hovered", function(n) { return n.id === nid; });
-            node.classed("neighbor", function(n) { return n.id !== nid && connected.has(n.id); });
-            node.classed("dimmed", function(n) { return !connected.has(n.id); });
-            link.classed("dimmed", function(l) {
-                var sid = l.source.id || l.source;
-                var tid = l.target.id || l.target;
-                return !connected.has(sid) || !connected.has(tid);
+        function groupTags(alpha) {
+            groups.forEach((pages,tag) => {
+                if (pages.length < 2) return;
+                const x = d3.mean(pages, n => n.x), y = d3.mean(pages, n => n.y);
+                pages.forEach(n => {
+                    const pull = alpha * (n.parentTag === tag ? (children.has(n.childTag) ? .32 : .64) : .12 / n.tags.length);
+                    n.vx += (x - n.x) * pull;
+                    n.vy += (y - n.y) * pull;
+                });
             });
-            link.classed("connected", function(l) {
-                var sid = l.source.id || l.source;
-                var tid = l.target.id || l.target;
-                return connected.has(sid) && connected.has(tid);
+            // Group children within their own parent, even if other parents reuse a tag.
+            children.forEach(pages => {
+                const x = d3.mean(pages,n => n.x), y = d3.mean(pages,n => n.y);
+                for (const n of pages) {
+                    n.vx += (x-n.x)*alpha*.85;
+                    n.vy += (y-n.y)*alpha*.85;
+                }
             });
-        })
-        .on("mouseleave", function(e, d) {
-            node.classed("hovered", false).classed("neighbor", false).classed("dimmed", false);
-            link.classed("dimmed", false);
-            link.classed("connected", false);
-        })
-        .on("click", function(event, d) { if (!d.stub) { var _t = new URL("../" + d.path, window.location.href).href; if (window.top !== window.self) { window.top.location.href = _t; } else { window.location.href = _t; } } });
-    var nodeRadius = %t;
-    function radius(d) {
-        return (d.symbol ? 11 : 8) + (nodeRadius ? adj[d.id].length * 0.75 : 0);
-    }
-    node.append("circle").attr("r", radius);
-    decorateNodes(node);
-    node.classed("focused", d => d.path === focus);
-    node.append("text").attr("dy", d => radius(d) + 11).attr("text-anchor", "middle").text(d => d.title);
-    let frame = 0;
-    sim.on("tick", function() {
-        // Batch SVG writes while large layouts settle.
-        if (large && ++frame %% (graph.nodes.length > 1000 ? 4 : 2)) return;
-        renderPositions();
-        if (performance.now()-lastTerrain >= (large ? 400 : 180)) {
-            fitGraph();
-            drawTerrain(terrain,pages,false,clusters);
-            lastTerrain = performance.now();
         }
-    });
-    function renderPositions() {
+        // Only publish final positions. Yield between batches on larger vaults.
+        sim.stop();
+        if (graph.nodes.length > 200) sim.alphaDecay(.075);
+        while (sim.alpha() > sim.alphaMin()) {
+            const deadline = performance.now() + 12;
+            do { sim.tick(); } while (sim.alpha() > sim.alphaMin() && performance.now() < deadline);
+            if (sim.alpha() > sim.alphaMin()) await new Promise(resolve => setTimeout(resolve,0));
+        }
+        document.getElementById('layout-status').remove();
+        w = document.getElementById("graph").clientWidth;
+        h = document.getElementById("graph").clientHeight;
+        var svg = d3.select("#graph").append("svg").attr("width", w).attr("height", h);
+        arrowMarker(svg);
+        // Zoom/pan via scroll wheel and drag on SVG background
+        var viewport = svg.append("g");
+        const terrain = viewport.append("g").style("pointer-events","none");
+        const clusters = clusterHover(svg, viewport.append("g"));
+        var zoomG = viewport.append("g");
+        const zoom = graphZoom(svg,viewport,e => {
+            clusters.zoom(e.transform.k,!e.sourceEvent);
+            zoomG.classed("overview", autoLabels && e.transform.k < 0.65);
+        });
+        zoom.on('end.cluster', e => clusters.refresh(e.sourceEvent));
+        function fitGraph() {
+            if (!graph.nodes.length) return;
+            const [x0,x1] = d3.extent(graph.nodes,n => n.x);
+            const [y0,y1] = d3.extent(graph.nodes,n => n.y);
+            const available = w - (w > 850 && !legend.node().hidden ? 190 : 0);
+            const fit = Math.min(1.25, available/(x1-x0+240), h/(y1-y0+230));
+            zoom.scaleExtent(graphZoomExtent(fit));
+            svg.call(zoom.transform,d3.zoomIdentity.translate(available/2,h/2).scale(fit).translate(-(x0+x1)/2,-(y0+y1)/2));
+        }
+        fitGraph();
+        const pages = graph.nodes.filter(n => !n.stub);
+        drawTerrain(terrain,pages,false,clusters);
+        var link = zoomG.selectAll("line").data(graph.edges).enter().append("line").attr("class", "link").attr("marker-end","url(#note-arrow)");
+        const neighborOf = Object.create(null);
+        graph.nodes.forEach(n => neighborOf[n.id] = new Set(adj[n.id]));
+        const limit = document.getElementById('limit');
+        const focus = new URLSearchParams(location.search).get('focus');
+        var node = zoomG.selectAll("g").data(graph.nodes).enter().append("g").attr("class", function(d) { return "node" + (d.stub ? " stub" : ""); })
+            .on("mouseenter", function(event, d) {
+                var nid = d.id;
+                const count = Math.max(1,Math.min(100,Math.floor(+limit.value || 10)));
+                const connected = new Set(rankRelated(d,pages,neighborOf,count).map(n => n.id));
+                connected.add(nid);
+                node.classed("hovered", function(n) { return n.id === nid; });
+                node.classed("neighbor", function(n) { return n.id !== nid && connected.has(n.id); });
+                node.classed("dimmed", function(n) { return !connected.has(n.id); });
+                link.classed("dimmed", function(l) {
+                    var sid = l.source.id || l.source;
+                    var tid = l.target.id || l.target;
+                    return !connected.has(sid) || !connected.has(tid);
+                });
+                link.classed("connected", function(l) {
+                    var sid = l.source.id || l.source;
+                    var tid = l.target.id || l.target;
+                    return connected.has(sid) && connected.has(tid);
+                });
+            })
+            .on("mouseleave", function(e, d) {
+                node.classed("hovered", false).classed("neighbor", false).classed("dimmed", false);
+                link.classed("dimmed", false);
+                link.classed("connected", false);
+            })
+            .on("click", function(event, d) { if (!d.stub) { var _t = new URL("../" + d.path, window.location.href).href; if (window.top !== window.self) { window.top.location.href = _t; } else { window.location.href = _t; } } });
+        var nodeRadius = %t;
+        function radius(d) {
+            return (d.symbol ? 11 : 8) + (nodeRadius ? adj[d.id].length * 0.75 : 0);
+        }
+        node.append("circle").attr("r", radius);
+        decorateNodes(node);
+        node.classed("focused", d => d.path === focus);
+        node.append("text").attr("dy", d => radius(d) + 11).attr("text-anchor", "middle").text(d => d.title);
         link.each(function(d) { arrowLine(this,d.source,d.target,radius(d.target)); });
-        node.attr("transform", function(d) { return "translate(" + d.x + "," + d.y + ")"; });
+        node.attr("transform", d => "translate(" + d.x + "," + d.y + ")");
     }
-    renderPositions();
+    displayGraph();
     </script>
 </body>
 </html>`

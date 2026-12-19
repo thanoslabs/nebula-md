@@ -38,9 +38,14 @@ function drawTerrain(layer, nodes, compact = false, clusters) {
         .attr('vector-effect','non-scaling-stroke');
 }
 
+// Keep a little breathing room beyond the fitted view, even for large vaults.
+function graphZoomExtent(fit = 1) {
+    return [fit * 0.8, 8];
+}
+
 // Pan the entire drawing, including contours, without changing node coordinates.
-function graphZoom(svg, viewport, minScale, onZoom) {
-    const zoom = d3.zoom().scaleExtent([minScale,8]).clickDistance(3)
+function graphZoom(svg, viewport, onZoom) {
+    const zoom = d3.zoom().scaleExtent(graphZoomExtent()).clickDistance(3)
         .on('zoom',event => {
             viewport.attr('transform',event.transform);
             if (onZoom) onZoom(event);
