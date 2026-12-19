@@ -8,6 +8,7 @@ function tagColor(tag) {
 }
 
 function decorateNodes(node) {
+    node.attr('data-note-node', d => d.stub ? null : '');
     node.style('--tag-color', d => d.color || (d.tags?.length ? tagColor(d.tags[0]) : null));
     node.attr('aria-label',d => [d.title, ...(d.tags || [])].join(' · '));
     node.filter(d => d.symbol).append('text')

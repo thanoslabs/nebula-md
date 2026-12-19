@@ -38,26 +38,13 @@ function drawTerrain(layer, nodes, compact = false, clusters) {
         .attr('vector-effect','non-scaling-stroke');
 }
 
-// D3's active count excludes the gesture currently starting or ending.
-// Keep the previous terrain until the last pointer releases its node.
-function terrainUpdates(redraw, interval) {
-    let dragging = false;
-    let last = -Infinity;
-    function refresh() {
-        if (dragging) return;
-        redraw();
-        last = performance.now();
-    }
-    return {
-        get dragging() { return dragging; },
-        start() { dragging = true; },
-        end(event) {
-            dragging = event.active > 0;
-            if (!dragging) refresh();
-        },
-        tick() {
-            if (!dragging && performance.now() - last >= interval) refresh();
-        },
-        refresh
-    };
+// Pan the entire drawing, including contours, without changing node coordinates.
+function graphZoom(svg, viewport, minScale, onZoom) {
+    const zoom = d3.zoom().scaleExtent([minScale,8]).clickDistance(3)
+        .on('zoom',event => {
+            viewport.attr('transform',event.transform);
+            if (onZoom) onZoom(event);
+        });
+    svg.style('cursor','grab').call(zoom);
+    return zoom;
 }

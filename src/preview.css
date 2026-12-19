@@ -28,3 +28,10 @@
 @media (prefers-reduced-motion: reduce) {
     .note-preview, .cluster-tip, .cluster-outline { transition: none; transform: none; }
 }
+.note-preview:has(.preview-tags) { width: max-content; max-width: min(310px, calc(100vw - 16px)); }
+.preview-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.preview-tags span {
+    font-size: 12px; padding: 2px 8px; border-radius: 12px;
+    background: color-mix(in srgb, var(--badge) 15%, transparent);
+    color: color-mix(in srgb, var(--badge) 50%, currentColor);
+}

@@ -33,11 +33,43 @@ function enablePreviews(root) {
         cache.set(url,data);
         return data;
     }
+    function position(el) {
+        const box = el.getBoundingClientRect();
+        card.classList.add('shown');
+        card.style.left = Math.max(8,Math.min(innerWidth-card.offsetWidth-8,box.left))+'px';
+        const below = box.bottom+10;
+        card.style.top = Math.max(8,below+card.offsetHeight < innerHeight ? below : box.top-card.offsetHeight-10)+'px';
+    }
+    function showNode(el) {
+        const {title,tags} = d3.select(el).datum();
+        card.replaceChildren();
+        const heading = document.createElement('strong');
+        heading.textContent = title;
+        card.append(heading);
+        if (tags?.length) {
+            const list = document.createElement('div');
+            list.className = 'preview-tags';
+            for (const tag of tags) {
+                const badge = document.createElement('span');
+                badge.textContent = '#'+tag;
+                badge.style.setProperty('--badge',tagColor(tag));
+                list.append(badge);
+            }
+            card.append(list);
+        }
+        position(el);
+    }
     function show(e) {
         if (e.pointerType === 'touch' || e.buttons) return;
-        const el = e.target.closest('a[href], [data-preview]');
+        const el = e.target.closest('a[href], [data-note-node]');
         if (!el || el === active || el.hasAttribute('download')) return;
-        const path = el.dataset.preview || el.getAttribute('href');
+        if (el.hasAttribute('data-note-node')) {
+            hide();
+            active = el;
+            timer = setTimeout(() => showNode(el),160);
+            return;
+        }
+        const path = el.getAttribute('href');
         if (!path || path.startsWith('#')) return;
         const url = new URL(path,document.baseURI);
         if (!/^https?:$/.test(url.protocol) || url.origin !== location.origin ||
@@ -59,11 +91,7 @@ function enablePreviews(root) {
                         card.append(item);
                     }
                 }
-                const box = el.getBoundingClientRect();
-                card.classList.add('shown');
-                card.style.left = Math.max(8,Math.min(innerWidth-card.offsetWidth-8,box.left))+'px';
-                const below = box.bottom+10;
-                card.style.top = Math.max(8,below+card.offsetHeight < innerHeight ? below : box.top-card.offsetHeight-10)+'px';
+                position(el);
             } catch { /* Missing previews never block navigation. */ }
         },280);
     }

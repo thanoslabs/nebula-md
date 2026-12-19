@@ -20,12 +20,14 @@ function drawLocalGraph(container, data) {
     const svg = d3.select(container).append('svg').attr('width','100%').attr('height','100%')
         .attr('viewBox',[-size/2,-size/2,size,size].join(' '));
     arrowMarker(svg);
-    const terrain = svg.append('g').style('pointer-events','none');
-    const lines = svg.append('g').selectAll('line').data(others).join('line')
+    const viewport = svg.append('g');
+    graphZoom(svg,viewport,.5);
+    const terrain = viewport.append('g').style('pointer-events','none');
+    const lines = viewport.append('g').selectAll('line').data(others).join('line')
         .attr('stroke','var(--link)').attr('stroke-opacity',n => n.inferred ? .4 : .8)
         .attr('marker-end',n => n.inferred ? null : 'url(#note-arrow)')
         .attr('stroke-dasharray',n => n.inferred ? '3 4' : null);
-    const node = svg.append('g').selectAll('g').data(nodes).join('g')
+    const node = viewport.append('g').selectAll('g').data(nodes).join('g')
         .attr('class',n => n.current ? 'node current' : 'node')
         .style('cursor',n => n.stub || n.current ? 'default' : 'pointer')
         .on('click',(event,n) => { if (!n.current && !n.stub) location.href = n.href; })
@@ -37,7 +39,6 @@ function drawLocalGraph(container, data) {
     node.append('circle').attr('r',n => n.current ? 16 : 10)
         .style('fill',n => 'var(--tag-color, var('+(n.current ? '--accent' : '--graph-node')+'))');
     decorateNodes(node);
-    node.attr('data-preview', n => n.current || n.stub ? null : n.href);
     const captions = node.append('text').attr('class','caption').attr('text-anchor','middle')
         .attr('dy',n => n.current ? 31 : 24)
         .text(n => n.title.length > 15 ? n.title.slice(0,14)+'…' : n.title);
@@ -70,32 +71,13 @@ function drawLocalGraph(container, data) {
         .force('y',d3.forceY(n => n.ty || 0).strength(.28))
         .force('charge',d3.forceManyBody().strength(-150))
         .force('collision',d3.forceCollide(n => n.current ? 39 : 27));
-    const terrainSchedule = terrainUpdates(() => drawTerrain(terrain,nodes,true),180);
-    node.filter(n => !n.current).call(d3.drag()
-        .on('start',e => {
-            terrainSchedule.start();
-            if (!e.active) sim.alphaTarget(.25).restart();
-        })
-        .on('drag',(e,n) => {
-            const bound = size/2-25;
-            n.fx = Math.max(-bound,Math.min(bound,e.x));
-            n.fy = Math.max(-bound,Math.min(bound,e.y));
-        })
-        .on('end',(e,n) => {
-            n.fx = n.fy = null;
-            if (!e.active) sim.alphaTarget(0);
-            terrainSchedule.end(e);
-        }));
-    function render() {
-        lines.each(function(n) {
-            if (n.incoming) arrowLine(this,n,center,16);
-            else arrowLine(this,center,n,10);
-        });
-        node.attr('transform',n => 'translate('+n.x+','+n.y+')');
-        terrainSchedule.tick();
-    }
-    sim.tick(65).on('tick',render).on('end',terrainSchedule.refresh);
+    // Resolve the small layout once, before displaying it.
+    sim.stop().tick(100);
+    lines.each(function(n) {
+        if (n.incoming) arrowLine(this,n,center,16);
+        else arrowLine(this,center,n,10);
+    });
+    node.attr('transform',n => 'translate('+n.x+','+n.y+')');
+    drawTerrain(terrain,nodes,true);
     fitLabels();
-    sim.on('end.labels',fitLabels);
-    render();
 }

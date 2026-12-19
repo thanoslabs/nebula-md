@@ -39,23 +39,15 @@ assert.equal(children.size,2);
 assert.equal(ui.tagColor('Food/Recipes'),ui.tagColor('food'));
 assert.equal(ui.tagColor('food/reviews'),ui.tagColor('food'));
 
-let now = 0, redraws = 0;
-ui.performance = {now: () => now};
-const schedule = ui.terrainUpdates(() => redraws++, 180);
-schedule.tick();
-schedule.start();
-now += 500;
-schedule.tick();
-schedule.refresh();
-assert.equal(redraws,1);
-schedule.start();
-schedule.end({active:1});
-schedule.tick();
-assert.equal(redraws,1);
-schedule.end({active:0});
-assert.equal(redraws,2);
-schedule.tick();
-assert.equal(redraws,2);
-now += 180;
-schedule.tick();
-assert.equal(redraws,3);
+// Panning updates the viewport transform only.
+let zoomHandler, transform;
+const zoom = {
+    scaleExtent() { return this; },
+    clickDistance() { return this; },
+    on(event,handler) { if (event === 'zoom') zoomHandler = handler; return this; }
+};
+ui.d3 = {zoom: () => zoom};
+const svg = {style(){return this;},call(behavior){assert.equal(behavior,zoom);}};
+ui.graphZoom(svg,{attr(key,value){ assert.equal(key,'transform'); transform=value; }},.5);
+zoomHandler({transform:'translate(30,20)'});
+assert.equal(transform,'translate(30,20)');
