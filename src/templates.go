@@ -377,8 +377,10 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
             backdrop-filter: blur(12px) saturate(160%%); -webkit-backdrop-filter: blur(12px) saturate(160%%);
             box-shadow: 0 14px 40px -14px rgba(0,0,0,0.5);
         }
-        #legend { position: absolute; top: 20px; right: 20px; padding: 13px 16px; font-size: 12.5px; min-width: 150px; }
-        #legend h3 { margin: 0 0 9px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); }
+        #legend { position: absolute; top: 20px; right: 20px; font-size: 12.5px; max-width: 80vw; overflow-wrap: anywhere; }
+        #legend summary { cursor: pointer; padding: 10px 14px; font-weight: 500; }
+        #legend summary:hover { color: var(--link); }
+        #legend section { padding: 0 14px 10px; min-width: 140px; max-height: 40vh; overflow: auto; }
         #legend div { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
         #legend span { display: inline-block; width: 9px; height: 9px; border-radius: 50%%; flex: none; }
         .legend-page { background: var(--link); }
@@ -390,16 +392,17 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
         .overview .node:not(.hovered):not(.focused):not(.neighbor) text:not(.symbol) { display: none; }
         .node.focused circle { stroke: currentColor; stroke-width: 2px; }
         .node .symbol { opacity: 1; fill: #111; font-size: 13px; }
-        #legend { max-height: 40vh; overflow: auto; }
     %s
     </style>
 </head>
 <body>
-    <div id="legend" class="panel">
-        <h3>Legend</h3>
+    <details id="legend" class="panel">
+        <summary>Legend</summary>
+        <section>
         <div><span class="legend-page"></span>Page</div>
         <div><span class="legend-stub"></span>Stub (dead link)</div>
-    </div>
+        </section>
+    </details>
     <div id="focus-controls" class="panel">
         <label>Highlight related pages on hover <input id="limit" type="number" min="1" max="100" value="10"></label>
     </div>
@@ -413,7 +416,7 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
         document.getElementById('legend').hidden = true;
         document.getElementById('focus-controls').hidden = true;
     }
-    const legend = d3.select('#legend');
+    const legend = d3.select('#legend section');
     const colors = new Set(graph.nodes.flatMap(n => n.tags?.slice(0,1) || []));
     Array.from(colors).sort().forEach(tag => {
         const row = legend.append('div');
@@ -497,10 +500,9 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
             if (!graph.nodes.length) return;
             const [x0,x1] = d3.extent(graph.nodes,n => n.x);
             const [y0,y1] = d3.extent(graph.nodes,n => n.y);
-            const available = w - (w > 850 && !legend.node().hidden ? 190 : 0);
-            const fit = Math.min(1.25, available/(x1-x0+240), h/(y1-y0+230));
+            const fit = Math.min(1.25, w/(x1-x0+240), h/(y1-y0+230));
             zoom.scaleExtent(graphZoomExtent(fit));
-            svg.call(zoom.transform,d3.zoomIdentity.translate(available/2,h/2).scale(fit).translate(-(x0+x1)/2,-(y0+y1)/2));
+            svg.call(zoom.transform,d3.zoomIdentity.translate(w/2,h/2).scale(fit).translate(-(x0+x1)/2,-(y0+y1)/2));
         }
         fitGraph();
         const pages = graph.nodes.filter(n => !n.stub);
