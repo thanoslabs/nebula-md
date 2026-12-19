@@ -132,34 +132,27 @@ func generateHTMLTemplate(title string, htmlContent string, sourcePath string, p
         %[8]s
     </aside>
 </div>
-<div id="full-graph-overlay" class="full-graph-overlay" style="display:none;">
-    <div class="full-graph-modal">
-        <div class="full-graph-header">
-            <h2>Full Vault Graph</h2>
-            <button id="close-full-graph" class="icon-btn" aria-label="Close">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
-            </button>
-        </div>
-        <div id="full-graph-container"><iframe id="graph-iframe" class="full-graph-iframe" src="" style="display:none;"></iframe></div>
-    </div>
-</div>
-<div id="search-overlay" class="search-overlay" style="display:none;">
-    <div class="search-modal" role="dialog" aria-modal="true" aria-label="Search">
+<dialog id="search-overlay" class="search-modal" aria-label="Search and explore the graph">
         <div class="search-header">
             <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
-            <input id="search-input" type="text" placeholder="Search text, tags:keyboards or title:keyboards" autocomplete="off" spellcheck="false" />
+            <input id="search-input" aria-label="Search pages" autofocus type="text" placeholder="Search text, tags:keyboards or title:keyboards" autocomplete="off" spellcheck="false" />
             <button id="close-search" class="icon-btn" aria-label="Close search">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
             </button>
         </div>
-        <div id="search-results"></div>
+        <div class="explorer-body">
+            <section class="result-pane">
+                <h2 id="result-count" aria-live="polite"></h2>
+                <div id="search-results"></div>
+            </section>
+            <iframe id="graph-iframe" title="Vault graph"></iframe>
+        </div>
         <div class="search-footer">
             <span><kbd>&#8593;</kbd><kbd>&#8595;</kbd> navigate</span>
             <span><kbd>&#8629;</kbd> open</span>
             <span><kbd>esc</kbd> close</span>
         </div>
-    </div>
-</div>
+</dialog>
 <script>
 window.siteName = %[12]s;
 window.siteTheme = "%[11]s";
@@ -388,6 +381,11 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
         .node text:not(.symbol) { paint-order: stroke; stroke: var(--bg); stroke-width: 3px; opacity: .9; }
         .node.dimmed text:not(.symbol) { opacity: .25; }
         .overview .node:not(.hovered):not(.focused):not(.neighbor) text:not(.symbol) { display: none; }
+        .node.unmatched:not(.hovered):not(.neighbor) { opacity: .16; }
+        .node.chosen circle { stroke: var(--heading); stroke-width: 3px; }
+        .node.chosen text:not(.symbol) { display: none; }
+        .search-marker { pointer-events: none; }
+        .search-marker text { font: 600 13px Inter, system-ui, sans-serif; fill: var(--heading); stroke: var(--bg); stroke-width: 4px; paint-order: stroke; }
         .node.focused circle { stroke: currentColor; stroke-width: 2px; }
         .node .symbol { opacity: 1; fill: #111; font-size: 13px; }
     %s
@@ -485,8 +483,9 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
         const terrain = viewport.append("g").style("pointer-events","none");
         const clusters = clusterHover(svg, viewport.append("g"));
         var zoomG = viewport.append("g");
+        let fitting = true;
         const zoom = graphZoom(svg,viewport,e => {
-            clusters.zoom(e.transform.k,!e.sourceEvent);
+            clusters.zoom(e.transform.k,fitting);
             zoomG.classed("overview", autoLabels && e.transform.k < 0.65);
         });
         zoom.on('end.cluster', e => clusters.refresh(e.sourceEvent));
@@ -495,10 +494,19 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
             const [x0,x1] = d3.extent(graph.nodes,n => n.x);
             const [y0,y1] = d3.extent(graph.nodes,n => n.y);
             const fit = Math.min(1.25, w/(x1-x0+240), h/(y1-y0+230));
+            fitting = true;
             zoom.scaleExtent(graphZoomExtent(fit));
             svg.call(zoom.transform,d3.zoomIdentity.translate(w/2,h/2).scale(fit).translate(-(x0+x1)/2,-(y0+y1)/2));
+            fitting = false;
         }
         fitGraph();
+        window.addEventListener('resize', () => {
+            if (!innerWidth || !innerHeight || (w === innerWidth && h === innerHeight)) return;
+            w = innerWidth;
+            h = innerHeight;
+            svg.attr('width',w).attr('height',h);
+            fitGraph();
+        });
         const pages = graph.nodes.filter(n => !n.stub);
         drawTerrain(terrain,pages,false,clusters);
         var link = zoomG.selectAll("line").data(graph.edges).enter().append("line").attr("class", "link").attr("marker-end","url(#note-arrow)");
@@ -538,6 +546,43 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
         node.append("text").attr("dy", d => radius(d) + 11).attr("text-anchor", "middle").text(d => d.title);
         link.each(function(d) { arrowLine(this,d.source,d.target,radius(d.target)); });
         node.attr("transform", d => "translate(" + d.x + "," + d.y + ")");
+        if (new URLSearchParams(location.search).has('explore') && window.frameElement) {
+            const byPath = new Map();
+            node.each(function(d) { byPath.set(d.path,this); });
+            let previous, lastMatches;
+            const marker = svg.append('g').attr('class','search-marker').style('display','none');
+            const ring = marker.append('circle').attr('fill','none').attr('stroke','var(--link)').attr('stroke-width',2);
+            const label = marker.append('text').attr('text-anchor','middle');
+            function positionMarker(t) {
+                if (!previous) return;
+                const d = d3.select(previous).datum();
+                const [x,y] = t.apply([d.x,d.y]);
+                const r = Math.max(10,radius(d)*t.k+5);
+                marker.attr('transform','translate('+x+','+y+')');
+                ring.attr('r',r);
+                label.attr('y',y+r+22 < h ? r+17 : -r-8);
+            }
+            zoom.on('zoom.marker',e => positionMarker(e.transform));
+            window.highlightSearch = (matches,path) => {
+                if (matches !== lastMatches) {
+                    node.classed("unmatched",d => !!matches && !matches.has(d.path));
+                    lastMatches = matches;
+                }
+                previous?.classList.remove('chosen');
+                previous = byPath.get(path);
+                marker.style('display',previous ? null : 'none');
+                if (!previous) return;
+                previous.classList.add('chosen');
+                const d = d3.select(previous).datum();
+                const t = d3.zoomTransform(svg.node());
+                const [x,y] = t.apply([d.x,d.y]);
+                label.text(d.title.length > 32 ? d.title.slice(0,31)+'…' : d.title);
+                const margin = Math.min(w/2,label.node().getComputedTextLength()/2+8);
+                if (x < margin || x > w-margin || y < 24 || y > h-36) svg.call(zoom.translateTo,d.x,d.y);
+                else positionMarker(t);
+            };
+            window.frameElement.dispatchEvent(new Event('graphready'));
+        }
     }
     displayGraph();
     </script>

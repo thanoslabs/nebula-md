@@ -62,7 +62,7 @@ function enablePreviews(root) {
     function show(e) {
         if (e.pointerType === 'touch' || e.buttons) return;
         const el = e.target.closest('a[href], [data-note-node]');
-        if (!el || el === active || el.hasAttribute('download')) return;
+        if (!el || el.closest('dialog') || el === active || el.hasAttribute('download')) return;
         if (el.hasAttribute('data-note-node')) {
             hide();
             active = el;

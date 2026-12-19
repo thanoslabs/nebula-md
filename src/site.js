@@ -155,40 +155,6 @@ document.querySelectorAll('.tags .tag').forEach(el => el.style.setProperty('--ta
     }, {rootMargin:'200px'});
     observer.observe(document.getElementById('local-graph'));
 })();
-// ---- Full vault graph modal ----
-(function() {
-    var overlay = document.getElementById('full-graph-overlay');
-    var container = document.getElementById('full-graph-container');
-    var iframe = document.getElementById('graph-iframe');
-    var openBtn = document.getElementById('open-full-graph');
-    var closeBtn = document.getElementById('close-full-graph');
-
-    openBtn.addEventListener('click', function() {
-        // Compute path to graph/index.html from current page
-        var segs = window.pageGraphData.currentHref.split('/').filter(Boolean);
-        var depth = Math.max(0, segs.length - 1);
-        var base = depth > 0 ? '../'.repeat(depth) : '';
-        var graphPath = base + 'graph/index.html?focus=' + encodeURIComponent(window.pageGraphData.currentHref);
-        var iframe = document.getElementById('graph-iframe');
-        iframe.src = graphPath;
-        iframe.style.display = 'block';
-        overlay.style.display = 'flex';
-    });
-
-    closeBtn.addEventListener('click', function() {
-        overlay.style.display = 'none';
-        iframe.style.display = 'none';
-        iframe.src = '';
-    });
-
-    overlay.addEventListener('click', function(e) {
-        if (e.target === overlay) {
-            overlay.style.display = 'none';
-            iframe.style.display = 'none';
-            iframe.src = '';
-        }
-    });
-})();
 // ---- Search modal ----
 (function() {
     var overlay = document.getElementById('search-overlay');
@@ -196,12 +162,32 @@ document.querySelectorAll('.tags .tag').forEach(el => el.style.setProperty('--ta
     var results = document.getElementById('search-results');
     var openBtn = document.getElementById('open-search');
     var closeBtn = document.getElementById('close-search');
-    var searchIndex = null;
+    const frame = document.getElementById('graph-iframe');
+    const count = document.getElementById('result-count');
+    const page = window.pageGraphData;
+    const prefix = '../'.repeat(page.currentHref.split('/').length-1);
+    const root = new URL(prefix || './',location.href);
+    let searchIndex, loading, paths = [], matched = null;
+
+    function syncGraph() {
+        frame.contentWindow?.highlightSearch?.(matched,paths[selected]);
+    }
+    frame.addEventListener('graphready',syncGraph);
+    frame.addEventListener('load',() => {
+        frame.contentDocument?.addEventListener('keydown',e => {
+            if (e.key === 'Escape') closeSearch();
+            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+                e.preventDefault();
+                input.focus();
+                input.select();
+            }
+        });
+    });
 
     function escHtml(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
     function highlight(text, term) {
-        if (!term) return escHtml(text);
+        if (!term) return escHtml(text.slice(0,180));
         var idx = text.toLowerCase().indexOf(term.toLowerCase());
         if (idx < 0) return escHtml(text.slice(0, 200));
         var start = Math.max(0, idx - 60);
@@ -218,81 +204,112 @@ document.querySelectorAll('.tags .tag').forEach(el => el.style.setProperty('--ta
         var rows = results.querySelectorAll('.search-result');
         for (var i = 0; i < rows.length; i++) rows[i].classList.toggle('selected', i === selected);
         if (selected >= 0 && rows[selected]) rows[selected].scrollIntoView({ block: 'nearest' });
+        syncGraph();
     }
 
     function move(delta) {
         var rows = results.querySelectorAll('.search-result');
         if (!rows.length) return;
-        selected = (selected + delta + rows.length) % rows.length;
+        selected = selected < 0 ? (delta > 0 ? 0 : rows.length-1) : (selected + delta + rows.length) % rows.length;
         paintSelection();
     }
 
-    function doSearch(term) {
-        if (!searchIndex) return;
-        if (term.length === 0) {
-            results.innerHTML = '<div class="search-empty">Start typing to search your vault.</div>';
-            return;
+    function render(entries,term) {
+        paths = entries.map(entry => entry.path);
+        results.replaceChildren();
+        for (const entry of entries) {
+            const row = document.createElement('a');
+            row.className = 'search-result';
+            row.href = prefix + entry.path;
+            const title = document.createElement('div');
+            title.className = 'search-result-title';
+            title.textContent = entry.title;
+            row.append(title);
+            if (entry.tags?.length) {
+                const tags = document.createElement('div');
+                tags.className = 'search-result-tags';
+                for (const tag of entry.tags) {
+                    const badge = document.createElement('span');
+                    badge.className = 'tag';
+                    badge.style.setProperty('--tag-color',tagColor(tag));
+                    badge.textContent = tag;
+                    tags.append(badge);
+                }
+                row.append(tags);
+            }
+            if (entry.content) {
+                const snippet = document.createElement('div');
+                snippet.className = 'search-result-snippet';
+                snippet.innerHTML = highlight(entry.content,term);
+                row.append(snippet);
+            }
+            results.append(row);
         }
-        var query = parseSearch(term);
-        var matches = [];
-        for (var i = 0; i < searchIndex.length; i++) {
-            var e = searchIndex[i];
-            var score = searchScore(e, query);
-            if (score > 0) matches.push({ entry: e, score: score });
-        }
-        matches.sort(function(a, b) { return b.score - a.score; });
-        selected = -1;
-        if (matches.length === 0) {
-            results.innerHTML = '<div class="search-empty">No results for &ldquo;' + escHtml(term) + '&rdquo;</div>';
-            return;
-        }
-        var html = '';
-        for (var j = 0; j < Math.min(matches.length, 20); j++) {
-            var m = matches[j];
-            var e = m.entry;
-            // Compute depth for relative path
-            var depth = (window.pageGraphData && window.pageGraphData.currentHref) ? window.pageGraphData.currentHref.split('/').length - 1 : 0;
-            var prefix = depth > 0 ? '../'.repeat(depth) : '';
-            html += '<a class="search-result" href="' + prefix + e.path + '">';
-            html += '<div class="search-result-title">' + escHtml(e.title) + '</div>';
-            if (e.tags && e.tags.length > 0) { html += '<div class="search-result-tags">' + e.tags.map(function(t) { return '<span class="tag" style="--tag-color:' + tagColor(t) + '">' + escHtml(t) + '</span>'; }).join('') + '</div>'; }
-            html += '<div class="search-result-snippet">' + highlight(e.content, query.text || '') + '</div>';
-            html += '</a>';
-        }
-        results.innerHTML = html;
-        selected = 0;
+        results.scrollTop = 0;
+        selected = entries.length && matched ? 0 : -1;
         paintSelection();
+    }
+
+    async function doSearch(term) {
+        if (!term.trim()) {
+            matched = null;
+            const nearby = page.local.filter(n => !n.stub).map(n => ({
+                ...n,path:decodeURI(new URL(n.href,location.href).pathname.slice(root.pathname.length))
+            }));
+            count.textContent = nearby.length ? 'Near this page' : 'Current page';
+            render(nearby.length ? nearby : [{path:page.currentHref,title:document.querySelector('main h1').textContent,tags:page.tags}]);
+            return;
+        }
+        if (!searchIndex) {
+            count.textContent = 'Searching…';
+            try {
+                loading ??= fetch(prefix+'search.json').then(r => r.json()).then(data => data.map(entry => ({
+                    ...entry, lowerTitle:entry.title.toLowerCase(),
+                    lowerTags:(entry.tags || []).map(t => t.toLowerCase())
+                })));
+                searchIndex = await loading;
+            } catch {
+                loading = null;
+                if (input.value === term) count.textContent = 'Search unavailable';
+                return;
+            }
+            if (input.value !== term || !isOpen()) return;
+        }
+        const query = parseSearch(term);
+        const matches = [];
+        for (const entry of searchIndex) {
+            const score = searchScore(entry,query);
+            if (score) matches.push({entry,score});
+        }
+        matches.sort((a,b) => b.score-a.score);
+        matched = new Set(matches.map(m => m.entry.path));
+        count.textContent = matches.length > 20 ? 'Top 20 of '+matches.length+' matches' :
+            matches.length === 1 ? '1 match' : matches.length+' matches';
+        render(matches.slice(0,20).map(m => m.entry),query.text);
+        if (!matches.length) results.innerHTML = '<div class="search-empty">No results for &ldquo;'+escHtml(term)+'&rdquo;</div>';
     }
 
     function openSearch() {
-        overlay.style.display = 'flex';
+        overlay.showModal();
+        if (!frame.hasAttribute('src')) frame.src = prefix+'graph/index.html?explore=1&focus='+encodeURIComponent(page.currentHref);
         input.focus();
         input.select();
-        if (!searchIndex) {
-            var depth = (window.pageGraphData && window.pageGraphData.currentHref) ? window.pageGraphData.currentHref.split('/').length - 1 : 0;
-            var prefix = depth > 0 ? '../'.repeat(depth) : '';
-            fetch(prefix + 'search.json').then(function(r) { return r.json(); }).then(function(data) {
-                searchIndex = data.map(entry => ({
-                    ...entry, lowerTitle: entry.title.toLowerCase(),
-                    lowerTags: (entry.tags || []).map(t => t.toLowerCase())
-                }));
-                doSearch(input.value);
-            }).catch(function() { searchIndex = []; });
-        } else {
-            doSearch(input.value);
-        }
+        doSearch(input.value);
     }
 
-    function closeSearch() {
+    function closeSearch() { overlay.close(); }
+    overlay.addEventListener('close',() => {
         clearTimeout(pendingSearch);
-        overlay.style.display = 'none';
         input.value = '';
-        results.innerHTML = '';
+        paths = [];
+        results.replaceChildren();
         selected = -1;
-    }
+        matched = null;
+        syncGraph();
+    });
+    function isOpen() { return overlay.open; }
 
-    function isOpen() { return overlay.style.display === 'flex'; }
-
+    document.getElementById('open-full-graph').addEventListener('click',openSearch);
     openBtn.addEventListener('click', openSearch);
     var mobileSearchBtn = document.getElementById('mobile-search');
     if (mobileSearchBtn) mobileSearchBtn.addEventListener('click', openSearch);
@@ -300,6 +317,7 @@ document.querySelectorAll('.tags .tag').forEach(el => el.style.setProperty('--ta
     input.addEventListener('input', function() {
         clearTimeout(pendingSearch);
         selected = -1;
+        paths = [];
         results.innerHTML = '';
         pendingSearch = setTimeout(() => doSearch(input.value), 120);
     });
@@ -312,7 +330,11 @@ document.querySelectorAll('.tags .tag').forEach(el => el.style.setProperty('--ta
         if (idx >= 0 && idx !== selected) { selected = idx; paintSelection(); }
     });
 
-    overlay.addEventListener('click', function(e) { if (e.target === overlay) closeSearch(); });
+    overlay.addEventListener('click',e => {
+        if (e.target !== overlay) return;
+        const rect = overlay.getBoundingClientRect();
+        if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) closeSearch();
+    });
 
     document.addEventListener('keydown', function(e) {
         // Cmd/Ctrl+K opens the palette from anywhere on the page.
@@ -325,7 +347,7 @@ document.querySelectorAll('.tags .tag').forEach(el => el.style.setProperty('--ta
         if (e.key === 'Escape') { closeSearch(); }
         else if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
-        else if (e.key === 'Enter') {
+        else if (e.key === 'Enter' && e.target === input) {
             var rows = results.querySelectorAll('.search-result');
             if (selected >= 0 && rows[selected]) { e.preventDefault(); window.location.href = rows[selected].getAttribute('href'); }
         }

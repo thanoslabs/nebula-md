@@ -71,7 +71,7 @@ The sidebar graph pins the current page in the centre and groups its links and b
 
 In the full graph, hover over a page to highlight every page connected to it by a chain of links in either direction. Sharing a tag alone does not count as a connection.
 
-Press Cmd+K or Ctrl+K to search. Plain text searches titles, tags and content. Use `tags:keyboards` for an exact tag or `title:keyboards` for part of a title. Combine filters and text with spaces, as in `tags:hardware title:"split keyboards" switches`. All conditions must match. Searches ignore case.
+Open Search, expand the sidebar graph or press Cmd+K or Ctrl+K to search and explore the vault in one window. Before typing, browse nearby pages. Search highlights matching nodes. Hover a result or use the arrow keys to locate it on the graph. Enter opens the selected page and Escape closes the window. Plain text searches titles, tags and content. Use `tags:keyboards` for an exact tag or `title:keyboards` for part of a title. Combine filters and text with spaces, as in `tags:hardware title:"split keyboards" switches`. All conditions must match. Searches ignore case.
 
 
 ## Performance settings
