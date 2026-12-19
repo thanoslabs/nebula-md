@@ -69,7 +69,7 @@ The 3D viewer has been removed, including for embeds and builds that still set `
 
 The sidebar graph pins the current page in the centre and groups its links and backlinks by first tag. The generator selects neighbours at build time, filling sparse diagrams up to eight neighbours. The sidebar never downloads the full vault graph. Solid lines indicate actual links, dashed lines indicate suggestions. Drag to pan the entire sidebar graph. Click a neighbour to open its page.
 
-In the full graph, hover over a page to highlight its closest matches without rearranging the graph. The number field limits the highlights to 1–100 pages (default 10). A direct link in either direction adds 4 points, each shared tag adds 2, and each common neighbour adds 1 up to 3. Stubs and zero-score pages are excluded from matches. Ties sort by page ID.
+In the full graph, hover over a page to highlight every page connected to it by a chain of links in either direction. Sharing a tag alone does not count as a connection.
 
 Press Cmd+K or Ctrl+K to search. Plain text searches titles, tags and content. Use `tags:keyboards` for an exact tag or `title:keyboards` for part of a title. Combine filters and text with spaces, as in `tags:hardware title:"split keyboards" switches`. All conditions must match. Searches ignore case.
 

@@ -1,16 +1,16 @@
-function rankRelated(focus, pages, neighbors, limit) {
-    const tags = new Set((focus.tags || []).map(t => t.toLowerCase()));
-    const linked = neighbors[focus.id];
-    const matches = [];
-    for (const page of pages) {
-        if (page.stub || page.id === focus.id) continue;
-        const shared = [...new Set((page.tags || []).map(t => t.toLowerCase()))].filter(t => tags.has(t));
-        const common = [...neighbors[page.id]].filter(id => linked.has(id)).length;
-        const direct = linked.has(page.id);
-        const score = (direct ? 4 : 0) + shared.length * 2 + Math.min(common, 3);
-        if (score) matches.push({...page, score, shared, common, direct});
+// The full graph builds undirected adjacency before D3 resolves edge IDs.
+// Share one set per component so hover never needs to traverse the graph.
+function connectedComponents(adj) {
+    const components = new Map();
+    for (const id of Object.keys(adj)) {
+        if (components.has(id)) continue;
+        const group = new Set([id]);
+        for (const member of group) {
+            components.set(member, group);
+            for (const next of adj[member]) group.add(next);
+        }
     }
-    return matches.sort((a,b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, limit);
+    return components;
 }
 
 // Estimate page density in graph coordinates. A bounded raster keeps the

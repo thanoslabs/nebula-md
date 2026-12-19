@@ -385,8 +385,6 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
         #legend span { display: inline-block; width: 9px; height: 9px; border-radius: 50%%; flex: none; }
         .legend-page { background: var(--link); }
         .legend-stub { background: var(--stub); }
-        #focus-controls { position: absolute; bottom: 16px; left: 16px; padding: 9px 12px; font-size: 12px; }
-        #limit { background: var(--bg); color: inherit; border: 1px solid var(--border); padding: 5px; border-radius: 6px; width: 48px; }
         .node text:not(.symbol) { paint-order: stroke; stroke: var(--bg); stroke-width: 3px; opacity: .9; }
         .node.dimmed text:not(.symbol) { opacity: .25; }
         .overview .node:not(.hovered):not(.focused):not(.neighbor) text:not(.symbol) { display: none; }
@@ -403,9 +401,6 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
         <div><span class="legend-stub"></span>Stub (dead link)</div>
         </section>
     </details>
-    <div id="focus-controls" class="panel">
-        <label>Highlight related pages on hover <input id="limit" type="number" min="1" max="100" value="10"></label>
-    </div>
     <div id="graph"><div id="layout-status" role="status" style="display:grid;height:100vh;place-items:center">Preparing graph…</div></div>
     <script src="d3.min.js"></script>
     <script>
@@ -414,7 +409,6 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
     enablePreviews(new URL('../',location.href));
     if (new URLSearchParams(location.search).has('embed')) {
         document.getElementById('legend').hidden = true;
-        document.getElementById('focus-controls').hidden = true;
     }
     const legend = d3.select('#legend section');
     const colors = new Set(graph.nodes.flatMap(n => n.tags?.slice(0,1) || []));
@@ -508,16 +502,12 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
         const pages = graph.nodes.filter(n => !n.stub);
         drawTerrain(terrain,pages,false,clusters);
         var link = zoomG.selectAll("line").data(graph.edges).enter().append("line").attr("class", "link").attr("marker-end","url(#note-arrow)");
-        const neighborOf = Object.create(null);
-        graph.nodes.forEach(n => neighborOf[n.id] = new Set(adj[n.id]));
-        const limit = document.getElementById('limit');
+        const components = connectedComponents(adj);
         const focus = new URLSearchParams(location.search).get('focus');
         var node = zoomG.selectAll("g").data(graph.nodes).enter().append("g").attr("class", function(d) { return "node" + (d.stub ? " stub" : ""); })
             .on("mouseenter", function(event, d) {
                 var nid = d.id;
-                const count = Math.max(1,Math.min(100,Math.floor(+limit.value || 10)));
-                const connected = new Set(rankRelated(d,pages,neighborOf,count).map(n => n.id));
-                connected.add(nid);
+                const connected = components.get(nid);
                 node.classed("hovered", function(n) { return n.id === nid; });
                 node.classed("neighbor", function(n) { return n.id !== nid && connected.has(n.id); });
                 node.classed("dimmed", function(n) { return !connected.has(n.id); });
