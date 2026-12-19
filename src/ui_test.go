@@ -107,3 +107,20 @@ func TestSubgroupColour(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedGraphSearchDialog(t *testing.T) {
+	page := generateHTMLTemplate("Post", "hello", "blog/post.md", &PageGraph{CurrentHref: "blog/post.html"}, SiteConfig{})
+	if strings.Count(page, "<dialog ") != 1 || strings.Contains(page, "full-graph-overlay") {
+		t.Fatal("expected a single explorer dialog")
+	}
+	start := strings.Index(page, "<dialog ")
+	end := strings.Index(page, "</dialog>")
+	if end < start {
+		t.Fatal("unclosed dialog")
+	}
+	for _, id := range []string{"search-input", "search-results", "graph-iframe"} {
+		if !strings.Contains(page[start:end], `id="`+id+`"`) {
+			t.Errorf("missing %s in explorer", id)
+		}
+	}
+}

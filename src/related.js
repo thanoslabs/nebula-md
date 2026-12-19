@@ -1,16 +1,16 @@
-function rankRelated(focus, pages, neighbors, limit) {
-    const tags = new Set((focus.tags || []).map(t => t.toLowerCase()));
-    const linked = neighbors[focus.id];
-    const matches = [];
-    for (const page of pages) {
-        if (page.stub || page.id === focus.id) continue;
-        const shared = [...new Set((page.tags || []).map(t => t.toLowerCase()))].filter(t => tags.has(t));
-        const common = [...neighbors[page.id]].filter(id => linked.has(id)).length;
-        const direct = linked.has(page.id);
-        const score = (direct ? 4 : 0) + shared.length * 2 + Math.min(common, 3);
-        if (score) matches.push({...page, score, shared, common, direct});
+// The full graph builds undirected adjacency before D3 resolves edge IDs.
+// Share one set per component so hover never needs to traverse the graph.
+function connectedComponents(adj) {
+    const components = new Map();
+    for (const id of Object.keys(adj)) {
+        if (components.has(id)) continue;
+        const group = new Set([id]);
+        for (const member of group) {
+            components.set(member, group);
+            for (const next of adj[member]) group.add(next);
+        }
     }
-    return matches.sort((a,b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, limit);
+    return components;
 }
 
 // Estimate page density in graph coordinates. A bounded raster keeps the
@@ -36,4 +36,20 @@ function drawTerrain(layer, nodes, compact = false, clusters) {
         .attr('stroke','var(--link)').attr('stroke-opacity',(_,i) => i%3 === 0 ? .42 : .22)
         .attr('stroke-width',(_,i) => i%3 === 0 ? 1.1 : .75)
         .attr('vector-effect','non-scaling-stroke');
+}
+
+// Keep a little breathing room beyond the fitted view, even for large vaults.
+function graphZoomExtent(fit = 1) {
+    return [fit * 0.8, 8];
+}
+
+// Pan the entire drawing, including contours, without changing node coordinates.
+function graphZoom(svg, viewport, onZoom) {
+    const zoom = d3.zoom().scaleExtent(graphZoomExtent()).clickDistance(3)
+        .on('zoom',event => {
+            viewport.attr('transform',event.transform);
+            if (onZoom) onZoom(event);
+        });
+    svg.style('cursor','grab').call(zoom);
+    return zoom;
 }

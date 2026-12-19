@@ -80,7 +80,7 @@ function clusterHover(svg,layer) {
                 active = {tag,ring};
                 const color = tagColor(parent);
                 outline.classed('shown',true).attr('d',d3.line().curve(d3.curveLinearClosed)(ring)).attr('stroke',color).attr('fill',color);
-                tip.text('#'+tag.replace('/', ' → ')+' · '+count+' pages').style('border-color',color).classed('shown',true);
+                tip.text(tag.replace('/', ' → ')+' · '+count+' pages').style('border-color',color).classed('shown',true);
                 position(event);
             })
             .on('pointerleave pointerdown',hide);

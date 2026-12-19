@@ -132,34 +132,27 @@ func generateHTMLTemplate(title string, htmlContent string, sourcePath string, p
         %[8]s
     </aside>
 </div>
-<div id="full-graph-overlay" class="full-graph-overlay" style="display:none;">
-    <div class="full-graph-modal">
-        <div class="full-graph-header">
-            <h2>Full Vault Graph</h2>
-            <button id="close-full-graph" class="icon-btn" aria-label="Close">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
-            </button>
-        </div>
-        <div id="full-graph-container"><iframe id="graph-iframe" class="full-graph-iframe" src="" style="display:none;"></iframe></div>
-    </div>
-</div>
-<div id="search-overlay" class="search-overlay" style="display:none;">
-    <div class="search-modal" role="dialog" aria-modal="true" aria-label="Search">
+<dialog id="search-overlay" class="search-modal" aria-label="Search and explore the graph">
         <div class="search-header">
             <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
-            <input id="search-input" type="text" placeholder="Search text, tags:keyboards or title:keyboards" autocomplete="off" spellcheck="false" />
+            <input id="search-input" aria-label="Search pages" autofocus type="text" placeholder="Search text, tags:keyboards or title:keyboards" autocomplete="off" spellcheck="false" />
             <button id="close-search" class="icon-btn" aria-label="Close search">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
             </button>
         </div>
-        <div id="search-results"></div>
+        <div class="explorer-body">
+            <section class="result-pane">
+                <h2 id="result-count" aria-live="polite"></h2>
+                <div id="search-results"></div>
+            </section>
+            <iframe id="graph-iframe" title="Vault graph"></iframe>
+        </div>
         <div class="search-footer">
             <span><kbd>&#8593;</kbd><kbd>&#8595;</kbd> navigate</span>
             <span><kbd>&#8629;</kbd> open</span>
             <span><kbd>esc</kbd> close</span>
         </div>
-    </div>
-</div>
+</dialog>
 <script>
 window.siteName = %[12]s;
 window.siteTheme = "%[11]s";
@@ -377,33 +370,36 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
             backdrop-filter: blur(12px) saturate(160%%); -webkit-backdrop-filter: blur(12px) saturate(160%%);
             box-shadow: 0 14px 40px -14px rgba(0,0,0,0.5);
         }
-        #legend { position: absolute; top: 20px; right: 20px; padding: 13px 16px; font-size: 12.5px; min-width: 150px; }
-        #legend h3 { margin: 0 0 9px; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); }
+        #legend { position: absolute; top: 20px; right: 20px; font-size: 12.5px; max-width: 80vw; overflow-wrap: anywhere; }
+        #legend summary { cursor: pointer; padding: 10px 14px; font-weight: 500; }
+        #legend summary:hover { color: var(--link); }
+        #legend section { padding: 0 14px 10px; min-width: 140px; max-height: 40vh; overflow: auto; }
         #legend div { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
         #legend span { display: inline-block; width: 9px; height: 9px; border-radius: 50%%; flex: none; }
         .legend-page { background: var(--link); }
         .legend-stub { background: var(--stub); }
-        #focus-controls { position: absolute; bottom: 16px; left: 16px; padding: 9px 12px; font-size: 12px; }
-        #limit { background: var(--bg); color: inherit; border: 1px solid var(--border); padding: 5px; border-radius: 6px; width: 48px; }
         .node text:not(.symbol) { paint-order: stroke; stroke: var(--bg); stroke-width: 3px; opacity: .9; }
         .node.dimmed text:not(.symbol) { opacity: .25; }
         .overview .node:not(.hovered):not(.focused):not(.neighbor) text:not(.symbol) { display: none; }
+        .node.unmatched:not(.hovered):not(.neighbor) { opacity: .16; }
+        .node.chosen circle { stroke: var(--heading); stroke-width: 3px; }
+        .node.chosen text:not(.symbol) { display: none; }
+        .search-marker { pointer-events: none; }
+        .search-marker text { font: 600 13px Inter, system-ui, sans-serif; fill: var(--heading); stroke: var(--bg); stroke-width: 4px; paint-order: stroke; }
         .node.focused circle { stroke: currentColor; stroke-width: 2px; }
         .node .symbol { opacity: 1; fill: #111; font-size: 13px; }
-        #legend { max-height: 40vh; overflow: auto; }
     %s
     </style>
 </head>
 <body>
-    <div id="legend" class="panel">
-        <h3>Legend</h3>
+    <details id="legend" class="panel">
+        <summary>Legend</summary>
+        <section>
         <div><span class="legend-page"></span>Page</div>
         <div><span class="legend-stub"></span>Stub (dead link)</div>
-    </div>
-    <div id="focus-controls" class="panel">
-        <label>Highlight related pages on hover <input id="limit" type="number" min="1" max="100" value="10"></label>
-    </div>
-    <div id="graph"></div>
+        </section>
+    </details>
+    <div id="graph"><div id="layout-status" role="status" style="display:grid;height:100vh;place-items:center">Preparing graph…</div></div>
     <script src="d3.min.js"></script>
     <script>
     %s
@@ -411,164 +407,184 @@ func writeFullGraphViewer(graphDir string, graphJSON []byte, cfg SiteConfig) {
     enablePreviews(new URL('../',location.href));
     if (new URLSearchParams(location.search).has('embed')) {
         document.getElementById('legend').hidden = true;
-        document.getElementById('focus-controls').hidden = true;
     }
-    const legend = d3.select('#legend');
+    const legend = d3.select('#legend section');
     const colors = new Set(graph.nodes.flatMap(n => n.tags?.slice(0,1) || []));
     Array.from(colors).sort().forEach(tag => {
         const row = legend.append('div');
         row.append('span').style('background', tagColor(tag));
         row.append('b').style('font-weight', 500).text(tag);
     });
-    var w = document.getElementById("graph").clientWidth;
-    var h = document.getElementById("graph").clientHeight;
-    var svg = d3.select("#graph").append("svg").attr("width", w).attr("height", h);
-    arrowMarker(svg);
-    // Zoom/pan via scroll wheel and drag on SVG background
-    var viewport = svg.append("g");
-    const terrain = viewport.append("g").style("pointer-events","none");
-    const clusters = clusterHover(svg, viewport.append("g"));
-    var zoomG = viewport.append("g");
-    let autoFit = true;
-    var zoom = d3.zoom().scaleExtent([0.01, 8]).on("zoom", e => {
-        if (e.sourceEvent) autoFit = false;
-        viewport.attr("transform", e.transform);
-        clusters.zoom(e.transform.k,autoFit);
-        zoomG.classed("overview", autoLabels && e.transform.k < 0.65);
-    });
-    zoom.on('end.cluster', e => clusters.refresh(e.sourceEvent));
-    svg.call(zoom);
-    const adj = Object.create(null);
-    graph.nodes.forEach(n => adj[n.id] = []);
-    graph.edges.forEach(e => { adj[e.source].push(e.target); adj[e.target].push(e.source); });
-    const primary = n => clusterPath(n)[0];
-    const sim = d3.forceSimulation(graph.nodes)
-        .force("link", d3.forceLink(graph.edges).id(n => n.id)
-            .distance(e => primary(e.source) === primary(e.target) ? 74 : 160)
-            .strength(e => .32 / Math.min(adj[e.source.id].length,adj[e.target.id].length)))
-        .force("charge", d3.forceManyBody().strength(-390))
-        .force("center", d3.forceCenter(w/2,h/2))
-        .force("x", d3.forceX(w/2).strength(.045))
-        .force("y", d3.forceY(h/2).strength(.045))
-        .force("collision", d3.forceCollide().radius(n => Math.max(31, Math.min(62, n.title.length * 3.4 + 5)) + adj[n.id].length))
-        .force("cluster", groupTags);
-    // Pull each page toward the centroid of each shared tag, without
-    // adding synthetic edges or comparing every pair of pages.
-    const children = clusterGroups(graph.nodes,1);
-    const groups = new Map();
-    graph.nodes.forEach(n => {
-        n.parentTag = primary(n);
-        n.childTag = clusterPath(n)[1];
-        const tags = new Set((n.tags || []).map(t => t.toLowerCase()));
-        if (n.parentTag) tags.add(n.parentTag);
-        tags.forEach(tag => {
-            if (!groups.has(tag)) groups.set(tag, []);
-            groups.get(tag).push(n);
-        });
-    });
-    function groupTags(alpha) {
-        groups.forEach((pages,tag) => {
-            if (pages.length < 2) return;
-            const x = d3.mean(pages, n => n.x), y = d3.mean(pages, n => n.y);
-            pages.forEach(n => {
-                const pull = alpha * (n.parentTag === tag ? (children.has(n.childTag) ? .32 : .64) : .12 / n.tags.length);
-                n.vx += (x - n.x) * pull;
-                n.vy += (y - n.y) * pull;
+    async function displayGraph() {
+        var w = document.getElementById("graph").clientWidth;
+        var h = document.getElementById("graph").clientHeight;
+        const adj = Object.create(null);
+        graph.nodes.forEach(n => adj[n.id] = []);
+        graph.edges.forEach(e => { adj[e.source].push(e.target); adj[e.target].push(e.source); });
+        const primary = n => clusterPath(n)[0];
+        const sim = d3.forceSimulation(graph.nodes)
+            .force("link", d3.forceLink(graph.edges).id(n => n.id)
+                .distance(e => primary(e.source) === primary(e.target) ? 74 : 160)
+                .strength(e => .32 / Math.min(adj[e.source.id].length,adj[e.target.id].length)))
+            .force("charge", d3.forceManyBody().strength(-390))
+            .force("center", d3.forceCenter(w/2,h/2))
+            .force("x", d3.forceX(w/2).strength(.045))
+            .force("y", d3.forceY(h/2).strength(.045))
+            .force("collision", d3.forceCollide().radius(n => Math.max(31, Math.min(62, n.title.length * 3.4 + 5)) + adj[n.id].length))
+            .force("cluster", groupTags);
+        // Pull each page toward the centroid of each shared tag, without
+        // adding synthetic edges or comparing every pair of pages.
+        const children = clusterGroups(graph.nodes,1);
+        const groups = new Map();
+        graph.nodes.forEach(n => {
+            n.parentTag = primary(n);
+            n.childTag = clusterPath(n)[1];
+            const tags = new Set((n.tags || []).map(t => t.toLowerCase()));
+            if (n.parentTag) tags.add(n.parentTag);
+            tags.forEach(tag => {
+                if (!groups.has(tag)) groups.set(tag, []);
+                groups.get(tag).push(n);
             });
         });
-        // Group children within their own parent, even if other parents reuse a tag.
-        children.forEach(pages => {
-            const x = d3.mean(pages,n => n.x), y = d3.mean(pages,n => n.y);
-            for (const n of pages) {
-                n.vx += (x-n.x)*alpha*.85;
-                n.vy += (y-n.y)*alpha*.85;
-            }
-        });
-    }
-    // Limit synchronous work on large graphs. Finish settling on animation frames.
-    const large = graph.nodes.length > 200;
-    if (large) sim.alphaDecay(.075);
-    sim.tick(large ? (graph.nodes.length > 1000 ? 6 : 18) : 100);
-    function fitGraph() {
-        if (!autoFit || !graph.nodes.length) return;
-        const [x0,x1] = d3.extent(graph.nodes,n => n.x);
-        const [y0,y1] = d3.extent(graph.nodes,n => n.y);
-        const available = w - (w > 850 && !legend.node().hidden ? 190 : 0);
-        const fit = Math.min(1.25, available/(x1-x0+240), h/(y1-y0+230));
-        svg.call(zoom.transform,d3.zoomIdentity.translate(available/2,h/2).scale(fit).translate(-(x0+x1)/2,-(y0+y1)/2));
-    }
-    fitGraph();
-    const pages = graph.nodes.filter(n => !n.stub);
-    if (!large) drawTerrain(terrain,pages,false,clusters);
-    let lastTerrain = performance.now();
-    sim.on("end", () => {
-        renderPositions();
-        fitGraph();
-        drawTerrain(terrain,pages,false,clusters);
-    });
-    var link = zoomG.selectAll("line").data(graph.edges).enter().append("line").attr("class", "link").attr("marker-end","url(#note-arrow)");
-    const neighborOf = Object.create(null);
-    graph.nodes.forEach(n => neighborOf[n.id] = new Set(adj[n.id]));
-    const limit = document.getElementById('limit');
-    const focus = new URLSearchParams(location.search).get('focus');
-    var draggingNodeId = null;
-    var node = zoomG.selectAll("g").data(graph.nodes).enter().append("g").attr("class", function(d) { return "node" + (d.stub ? " stub" : ""); })
-        .call(d3.drag()
-            .on("start", function(e) { autoFit = false; if (!e.active) sim.alphaTarget(0.3).restart(); e.subject.fx = e.subject.x; e.subject.fy = e.subject.y; draggingNodeId = e.subject.id; })
-            .on("drag", function(e) { e.subject.fx = e.x; e.subject.fy = e.y; })
-            .on("end", function(e) { if (!e.active) sim.alphaTarget(0); e.subject.fx = null; e.subject.fy = null; draggingNodeId = null; }))
-        .on("mouseenter", function(event, d) {
-            var nid = d.id;
-            const count = Math.max(1,Math.min(100,Math.floor(+limit.value || 10)));
-            const connected = new Set(rankRelated(d,pages,neighborOf,count).map(n => n.id));
-            connected.add(nid);
-            node.classed("hovered", function(n) { return n.id === nid; });
-            node.classed("neighbor", function(n) { return n.id !== nid && connected.has(n.id); });
-            node.classed("dimmed", function(n) { return !connected.has(n.id); });
-            link.classed("dimmed", function(l) {
-                var sid = l.source.id || l.source;
-                var tid = l.target.id || l.target;
-                return !connected.has(sid) || !connected.has(tid);
+        function groupTags(alpha) {
+            groups.forEach((pages,tag) => {
+                if (pages.length < 2) return;
+                const x = d3.mean(pages, n => n.x), y = d3.mean(pages, n => n.y);
+                pages.forEach(n => {
+                    const pull = alpha * (n.parentTag === tag ? (children.has(n.childTag) ? .32 : .64) : .12 / n.tags.length);
+                    n.vx += (x - n.x) * pull;
+                    n.vy += (y - n.y) * pull;
+                });
             });
-            link.classed("connected", function(l) {
-                var sid = l.source.id || l.source;
-                var tid = l.target.id || l.target;
-                return connected.has(sid) && connected.has(tid);
+            // Group children within their own parent, even if other parents reuse a tag.
+            children.forEach(pages => {
+                const x = d3.mean(pages,n => n.x), y = d3.mean(pages,n => n.y);
+                for (const n of pages) {
+                    n.vx += (x-n.x)*alpha*.85;
+                    n.vy += (y-n.y)*alpha*.85;
+                }
             });
-        })
-        .on("mouseleave", function(e, d) {
-            if (draggingNodeId !== null) return;
-            node.classed("hovered", false).classed("neighbor", false).classed("dimmed", false);
-            link.classed("dimmed", false);
-            link.classed("connected", false);
-        })
-        .on("click", function(event, d) { if (!d.stub) { sim.stop(); graph.nodes.forEach(function(n) { n.fx = n.x; n.fy = n.y; }); var _t = new URL("../" + d.path, window.location.href).href; if (window.top !== window.self) { window.top.location.href = _t; } else { window.location.href = _t; } } });
-    var nodeRadius = %t;
-    function radius(d) {
-        return (d.symbol ? 11 : 8) + (nodeRadius ? adj[d.id].length * 0.75 : 0);
-    }
-    node.append("circle").attr("r", radius);
-    decorateNodes(node);
-    node.attr('data-preview', d => d.stub ? null : '../'+d.path);
-    node.classed("focused", d => d.path === focus);
-    node.append("text").attr("dy", d => radius(d) + 11).attr("text-anchor", "middle").text(d => d.title);
-    const terrainInterval = large ? 400 : 180;
-    let frame = 0;
-    sim.on("tick", function() {
-        // Batch SVG writes while large layouts settle, but always track the pointer.
-        if (large && !draggingNodeId && ++frame %% (graph.nodes.length > 1000 ? 4 : 2)) return;
-        renderPositions();
-        if (performance.now()-lastTerrain > terrainInterval) {
-            fitGraph();
-            drawTerrain(terrain,pages,false,clusters);
-            lastTerrain = performance.now();
         }
-    });
-    function renderPositions() {
+        // Only publish final positions. Yield between batches on larger vaults.
+        sim.stop();
+        if (graph.nodes.length > 200) sim.alphaDecay(.075);
+        while (sim.alpha() > sim.alphaMin()) {
+            const deadline = performance.now() + 12;
+            do { sim.tick(); } while (sim.alpha() > sim.alphaMin() && performance.now() < deadline);
+            if (sim.alpha() > sim.alphaMin()) await new Promise(resolve => setTimeout(resolve,0));
+        }
+        document.getElementById('layout-status').remove();
+        w = document.getElementById("graph").clientWidth;
+        h = document.getElementById("graph").clientHeight;
+        var svg = d3.select("#graph").append("svg").attr("width", w).attr("height", h);
+        arrowMarker(svg);
+        // Zoom/pan via scroll wheel and drag on SVG background
+        var viewport = svg.append("g");
+        const terrain = viewport.append("g").style("pointer-events","none");
+        const clusters = clusterHover(svg, viewport.append("g"));
+        var zoomG = viewport.append("g");
+        let fitting = true;
+        const zoom = graphZoom(svg,viewport,e => {
+            clusters.zoom(e.transform.k,fitting);
+            zoomG.classed("overview", autoLabels && e.transform.k < 0.65);
+        });
+        zoom.on('end.cluster', e => clusters.refresh(e.sourceEvent));
+        function fitGraph() {
+            if (!graph.nodes.length) return;
+            const [x0,x1] = d3.extent(graph.nodes,n => n.x);
+            const [y0,y1] = d3.extent(graph.nodes,n => n.y);
+            const fit = Math.min(1.25, w/(x1-x0+240), h/(y1-y0+230));
+            fitting = true;
+            zoom.scaleExtent(graphZoomExtent(fit));
+            svg.call(zoom.transform,d3.zoomIdentity.translate(w/2,h/2).scale(fit).translate(-(x0+x1)/2,-(y0+y1)/2));
+            fitting = false;
+        }
+        fitGraph();
+        window.addEventListener('resize', () => {
+            if (!innerWidth || !innerHeight || (w === innerWidth && h === innerHeight)) return;
+            w = innerWidth;
+            h = innerHeight;
+            svg.attr('width',w).attr('height',h);
+            fitGraph();
+        });
+        const pages = graph.nodes.filter(n => !n.stub);
+        drawTerrain(terrain,pages,false,clusters);
+        var link = zoomG.selectAll("line").data(graph.edges).enter().append("line").attr("class", "link").attr("marker-end","url(#note-arrow)");
+        const components = connectedComponents(adj);
+        const focus = new URLSearchParams(location.search).get('focus');
+        var node = zoomG.selectAll("g").data(graph.nodes).enter().append("g").attr("class", function(d) { return "node" + (d.stub ? " stub" : ""); })
+            .on("mouseenter", function(event, d) {
+                var nid = d.id;
+                const connected = components.get(nid);
+                node.classed("hovered", function(n) { return n.id === nid; });
+                node.classed("neighbor", function(n) { return n.id !== nid && connected.has(n.id); });
+                node.classed("dimmed", function(n) { return !connected.has(n.id); });
+                link.classed("dimmed", function(l) {
+                    var sid = l.source.id || l.source;
+                    var tid = l.target.id || l.target;
+                    return !connected.has(sid) || !connected.has(tid);
+                });
+                link.classed("connected", function(l) {
+                    var sid = l.source.id || l.source;
+                    var tid = l.target.id || l.target;
+                    return connected.has(sid) && connected.has(tid);
+                });
+            })
+            .on("mouseleave", function(e, d) {
+                node.classed("hovered", false).classed("neighbor", false).classed("dimmed", false);
+                link.classed("dimmed", false);
+                link.classed("connected", false);
+            })
+            .on("click", function(event, d) { if (!d.stub) { var _t = new URL("../" + d.path, window.location.href).href; if (window.top !== window.self) { window.top.location.href = _t; } else { window.location.href = _t; } } });
+        var nodeRadius = %t;
+        function radius(d) {
+            return (d.symbol ? 11 : 8) + (nodeRadius ? adj[d.id].length * 0.75 : 0);
+        }
+        node.append("circle").attr("r", radius);
+        decorateNodes(node);
+        node.classed("focused", d => d.path === focus);
+        node.append("text").attr("dy", d => radius(d) + 11).attr("text-anchor", "middle").text(d => d.title);
         link.each(function(d) { arrowLine(this,d.source,d.target,radius(d.target)); });
-        node.attr("transform", function(d) { return "translate(" + d.x + "," + d.y + ")"; });
+        node.attr("transform", d => "translate(" + d.x + "," + d.y + ")");
+        if (new URLSearchParams(location.search).has('explore') && window.frameElement) {
+            const byPath = new Map();
+            node.each(function(d) { byPath.set(d.path,this); });
+            let previous, lastMatches;
+            const marker = svg.append('g').attr('class','search-marker').style('display','none');
+            const ring = marker.append('circle').attr('fill','none').attr('stroke','var(--link)').attr('stroke-width',2);
+            const label = marker.append('text').attr('text-anchor','middle');
+            function positionMarker(t) {
+                if (!previous) return;
+                const d = d3.select(previous).datum();
+                const [x,y] = t.apply([d.x,d.y]);
+                const r = Math.max(10,radius(d)*t.k+5);
+                marker.attr('transform','translate('+x+','+y+')');
+                ring.attr('r',r);
+                label.attr('y',y+r+22 < h ? r+17 : -r-8);
+            }
+            zoom.on('zoom.marker',e => positionMarker(e.transform));
+            window.highlightSearch = (matches,path) => {
+                if (matches !== lastMatches) {
+                    node.classed("unmatched",d => !!matches && !matches.has(d.path));
+                    lastMatches = matches;
+                }
+                previous?.classList.remove('chosen');
+                previous = byPath.get(path);
+                marker.style('display',previous ? null : 'none');
+                if (!previous) return;
+                previous.classList.add('chosen');
+                const d = d3.select(previous).datum();
+                const t = d3.zoomTransform(svg.node());
+                const [x,y] = t.apply([d.x,d.y]);
+                label.text(d.title.length > 32 ? d.title.slice(0,31)+'…' : d.title);
+                const margin = Math.min(w/2,label.node().getComputedTextLength()/2+8);
+                if (x < margin || x > w-margin || y < 24 || y > h-36) svg.call(zoom.translateTo,d.x,d.y);
+                else positionMarker(t);
+            };
+            window.frameElement.dispatchEvent(new Event('graphready'));
+        }
     }
-    renderPositions();
+    displayGraph();
     </script>
 </body>
 </html>`
