@@ -51,7 +51,7 @@ function enablePreviews(root) {
             list.className = 'preview-tags';
             for (const tag of tags) {
                 const badge = document.createElement('span');
-                badge.textContent = '#'+tag;
+                badge.textContent = tag;
                 badge.style.setProperty('--badge',tagColor(tag));
                 list.append(badge);
             }
